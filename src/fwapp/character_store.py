@@ -127,6 +127,22 @@ class CharacterStore:
                     fields_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS daily_usage (
+                    user_id TEXT NOT NULL,
+                    usage_date TEXT NOT NULL,
+                    message_count INTEGER NOT NULL DEFAULT 0 CHECK(message_count BETWEEN 0 AND 5),
+                    PRIMARY KEY(user_id, usage_date)
+                );
+                CREATE TABLE IF NOT EXISTS user_forwarding_consents (
+                    user_id TEXT PRIMARY KEY,
+                    consent INTEGER NOT NULL CHECK(consent IN (0, 1)),
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS fwapp_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
             """)
             await db.commit()
 
@@ -448,3 +464,98 @@ class CharacterStore:
             if row:
                 await db.execute("DELETE FROM character_messages WHERE chat_id=? AND id<=?", (chat_id, row[0]))
                 await db.commit()
+
+    async def consume_daily_message(
+        self, user_id: str, limit: int = 5, usage_date: str | None = None
+    ) -> tuple[bool, int]:
+        from datetime import datetime, timezone
+
+        day = usage_date or datetime.now(timezone.utc).date().isoformat()
+        if self.database_url:
+            async with self._pool.acquire() as connection:
+                row = await connection.fetchrow(
+                    """INSERT INTO daily_usage(user_id, usage_date, message_count)
+                    VALUES ($1, $3::date, 1)
+                    ON CONFLICT(user_id, usage_date) DO UPDATE
+                    SET message_count = daily_usage.message_count + 1
+                    WHERE daily_usage.message_count < $2
+                    RETURNING message_count""",
+                    user_id, limit, day,
+                )
+                if row:
+                    return True, int(row["message_count"])
+                count = await connection.fetchval(
+                    "SELECT message_count FROM daily_usage WHERE user_id=$1 AND usage_date=$2::date",
+                    user_id, day,
+                )
+                return False, int(count or limit)
+
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """INSERT INTO daily_usage(user_id, usage_date, message_count)
+                VALUES (?, ?, 1)
+                ON CONFLICT(user_id, usage_date) DO UPDATE
+                SET message_count = daily_usage.message_count + 1
+                WHERE daily_usage.message_count < ?
+                RETURNING message_count""",
+                (user_id, day, limit),
+            )
+            row = await cursor.fetchone()
+            if row:
+                await db.commit()
+                return True, int(row[0])
+            cursor = await db.execute(
+                "SELECT message_count FROM daily_usage WHERE user_id=? AND usage_date=?",
+                (user_id, day),
+            )
+            row = await cursor.fetchone()
+            return False, int(row[0]) if row else limit
+
+    async def get_forwarding_consent(self, user_id: str) -> bool | None:
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT consent FROM user_forwarding_consents WHERE user_id=?", (user_id,)
+            )
+            row = await cursor.fetchone()
+        if not row:
+            return None
+        return bool(row[0])
+
+    async def set_forwarding_consent(self, user_id: str, consent: bool) -> None:
+        if self.database_url:
+            async with self._pool.acquire() as connection:
+                await connection.execute(
+                    """INSERT INTO user_forwarding_consents(user_id, consent)
+                    VALUES ($1, $2)
+                    ON CONFLICT(user_id) DO UPDATE
+                    SET consent=EXCLUDED.consent, updated_at=now()""",
+                    user_id, consent,
+                )
+            return
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO user_forwarding_consents(user_id, consent)
+                VALUES (?, ?)
+                ON CONFLICT(user_id) DO UPDATE
+                SET consent=excluded.consent, updated_at=CURRENT_TIMESTAMP""",
+                (user_id, int(consent)),
+            )
+            await db.commit()
+
+    async def set_owner_chat_id(self, chat_id: int | str) -> None:
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO fwapp_settings(key, value) VALUES ('owner_chat_id', ?)
+                ON CONFLICT(key) DO UPDATE
+                SET value=excluded.value, updated_at=CURRENT_TIMESTAMP""",
+                (str(chat_id),),
+            )
+            await db.commit()
+
+    async def get_owner_chat_id(self) -> str | None:
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT value FROM fwapp_settings WHERE key='owner_chat_id'"
+            )
+            row = await cursor.fetchone()
+        return str(row[0]) if row else None
