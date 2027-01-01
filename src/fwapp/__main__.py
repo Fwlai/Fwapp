@@ -46,10 +46,13 @@ def main_menu_keyboard():
     builder.button(text="default model", callback_data="menu:default")
     builder.button(text="Discover", callback_data="menu:discover")
     builder.button(text="Create character", callback_data="menu:create")
-    builder.button(text="My characters", callback_data="menu:mine")
+    builder.button(text="My characters · Edit", callback_data="menu:mine")
+    builder.button(text="Chat tools", callback_data="menu:tools")
+    builder.button(text="Creator profile", callback_data="menu:profile")
+    builder.button(text="Admin review", callback_data="menu:admin")
     builder.button(text="Help", callback_data="menu:help")
     builder.button(text="Announcements", url="https://splus.ir/Fwapp")
-    builder.adjust(2, 2, 1)
+    builder.adjust(2, 2, 2, 1)
     return builder.as_markup()
 
 
@@ -76,6 +79,11 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
         marker = "💬 " if character.creator_id == "__fwapp_system__" else ("🔞 " if character.nsfw_enabled else "")
         label = f"{marker}{character.name} · {character.tagline[:32]}".strip(" ·")
         builder.button(text=label[:64], callback_data=f"pick:{character.id}")
+        if page_kind == "discover":
+            builder.button(text=f"Like · {character.name[:18]}", callback_data=f"like:{character.id}")
+            builder.button(text=f"Report · {character.name[:18]}", callback_data=f"report:{character.id}")
+        if character.creator_id == uid and character.creator_id != "__fwapp_system__":
+            builder.button(text=f"Edit · {character.name[:24]}", callback_data=f"edit:open:{character.id}")
         if character.creator_id != "__fwapp_system__" and (owner or character.creator_id == uid):
             builder.button(text=f"Delete · {character.name[:24]}", callback_data=f"delete:ask:{character.id}")
     if page_kind:
@@ -85,6 +93,65 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
             builder.button(text="Next", callback_data=f"page:{page_kind}:{offset + 20}")
     builder.button(text="Main menu", callback_data="menu:home")
     builder.adjust(1)
+    return builder.as_markup()
+
+
+def tools_keyboard():
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Undo last turn", callback_data="tool:undo")
+    builder.button(text="Regenerate reply", callback_data="tool:regenerate")
+    builder.button(text="Saved memories", callback_data="tool:memory")
+    builder.button(text="Save a memory", callback_data="tool:remember")
+    builder.button(text="Set my persona", callback_data="tool:persona")
+    builder.button(text="Clear chat history", callback_data="tool:reset")
+    builder.button(text="Creator profile", callback_data="tool:profile")
+    builder.button(text="Message usage", callback_data="tool:usage")
+    builder.button(text="Main menu", callback_data="menu:home")
+    builder.adjust(2, 2, 2, 2, 1)
+    return builder.as_markup()
+
+
+def reset_confirmation_keyboard():
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Confirm clear history", callback_data="tool:reset-confirm")
+    builder.button(text="Cancel", callback_data="menu:tools")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def edit_fields_keyboard(character_id: int):
+    builder = InlineKeyboardBuilder()
+    labels = [
+        ("Name", "name"), ("Short description", "tagline"),
+        ("Backstory", "description"), ("Personality", "personality"),
+        ("Scenario", "scenario"), ("Opening message", "first_message"),
+        ("18+ mode", "nsfw"), ("Visibility", "visibility"), ("Tags", "tags"),
+    ]
+    for label, field in labels:
+        builder.button(text=label, callback_data=f"edit:field:{character_id}:{field}")
+    builder.button(text="Back to my characters", callback_data="menu:mine")
+    builder.adjust(2, 2, 2, 2, 1)
+    return builder.as_markup()
+
+
+def edit_value_keyboard(character_id: int, field: str, enabled: bool):
+    builder = InlineKeyboardBuilder()
+    if field == "nsfw":
+        builder.button(text="Turn 18+ on", callback_data=f"edit:set:{character_id}:nsfw:on")
+        builder.button(text="Turn 18+ off", callback_data=f"edit:set:{character_id}:nsfw:off")
+    elif field == "visibility":
+        builder.button(text="Make private", callback_data=f"edit:set:{character_id}:visibility:private")
+        builder.button(text="Request public", callback_data=f"edit:set:{character_id}:visibility:public")
+    builder.button(text="Back", callback_data=f"edit:open:{character_id}")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def edit_review_keyboard(request_id: int):
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Approve edit", callback_data=f"editreview:approve:{request_id}")
+    builder.button(text="Reject edit", callback_data=f"editreview:reject:{request_id}")
+    builder.adjust(2)
     return builder.as_markup()
 
 
@@ -299,6 +366,7 @@ async def create_runtime():
         await callback.answer()
         if action != "create":
             await store.delete_creation_draft(uid)
+        await store.clear_edit_session(uid)
         if action == "home":
             await callback.message.answer(WELCOME, reply_markup=main_menu_keyboard())
         elif action == "default":
@@ -348,6 +416,31 @@ async def create_runtime():
                     "Your characters\n\n" + details,
                     reply_markup=character_keyboard(characters, uid, owner, "mine", 0, has_next),
                 )
+        elif action == "tools":
+            await callback.message.answer("Chat tools", reply_markup=tools_keyboard())
+        elif action == "profile":
+            name, bio = await store.creator_profile(uid)
+            await store.set_edit_session(uid, 0, "user:profile")
+            await callback.message.answer(
+                f"Creator profile\\nCurrent name: {name or 'Not set'}\\nCurrent bio: {bio or 'Not set'}\\n\\nSend: display name | short bio",
+                reply_markup=main_menu_keyboard(),
+            )
+        elif action == "admin":
+            owner = await is_owner_user(callback.from_user, callback.message.chat.id)
+            if not owner:
+                await callback.answer("Only @felai can review requests", show_alert=True)
+                return
+            characters = await store.pending_public(limit=21)
+            has_next = len(characters) > 20
+            characters = characters[:20]
+            if not characters:
+                await callback.message.answer("No public characters are waiting for approval", reply_markup=main_menu_keyboard())
+            else:
+                details = await character_list_text(characters, store)
+                await callback.message.answer(
+                    "Pending public characters\\n\\n" + details,
+                    reply_markup=pending_keyboard(characters, 0, has_next),
+                )
         elif action == "help":
             await callback.message.answer(help_text(), reply_markup=main_menu_keyboard())
 
@@ -388,6 +481,255 @@ async def create_runtime():
                 if kind == "pending"
                 else character_keyboard(characters, uid, owner, kind, offset, has_next)
             ),
+        )
+
+    @dispatcher.callback_query(F.data.startswith("tool:"))
+    async def chat_tools_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        action = callback.data.split(":", 1)[1]
+        await store.clear_edit_session(uid)
+        if action == "usage":
+            count = await store.daily_message_count(uid)
+            await callback.answer()
+            await callback.message.answer(f"Today's roleplay messages: {count}/{DAILY_MESSAGE_LIMIT}", reply_markup=tools_keyboard())
+            return
+        active_id = await store.get_active_character(uid)
+        if not active_id:
+            await callback.answer("Pick a character first", show_alert=True)
+            return
+        character = await store.get_character(active_id)
+        if not character:
+            await callback.answer("Active character not found", show_alert=True)
+            return
+        if character.nsfw_enabled and not await store.has_mature_access(uid):
+            await callback.answer()
+            await callback.message.answer(
+                "This character is for adults only. Confirm that you are 18 or older to continue.",
+                reply_markup=adult_access_keyboard(character.id),
+            )
+            return
+        chat_id = await store.get_chat_id(uid, active_id)
+        if action == "usage":
+            count = await store.daily_message_count(uid)
+            await callback.answer()
+            await callback.message.answer(f"Today's roleplay messages: {count}/{DAILY_MESSAGE_LIMIT}", reply_markup=tools_keyboard())
+            return
+        if action == "memory":
+            memories = await store.memories(uid, active_id)
+            await callback.answer()
+            await callback.message.answer(
+                "Saved memories\n" + ("\n".join(f"• {item}" for item in memories) if memories else "No memories yet"),
+                reply_markup=tools_keyboard(),
+            )
+            return
+        if action in {"remember", "persona", "profile"}:
+            await store.set_edit_session(uid, active_id, f"user:{action}")
+            await callback.answer()
+            prompts = {
+                "remember": "Send the memory you want to save.",
+                "persona": "Send your persona text.",
+                "profile": "Send your creator profile as Display name | About you.",
+            }
+            await callback.message.answer(prompts[action])
+            return
+        if action == "reset":
+            await callback.answer()
+            await callback.message.answer(
+                "Clear this character's chat history? Saved memories will stay.",
+                reply_markup=reset_confirmation_keyboard(),
+            )
+            return
+        if action == "reset-confirm":
+            await store.reset_chat(chat_id)
+            await callback.answer("Chat history cleared")
+            await callback.message.answer("Chat history cleared. Saved memories remain.", reply_markup=tools_keyboard())
+            return
+        if action == "undo":
+            changed = await store.remove_last_turn(chat_id)
+            await callback.answer("Done" if changed else "Nothing to undo")
+            await callback.message.answer("Last turn removed" if changed else "Nothing to undo", reply_markup=tools_keyboard())
+            return
+        if action == "regenerate":
+            changed = await store.remove_last_assistant_message(chat_id)
+            if not changed:
+                await callback.answer("Nothing to regenerate", show_alert=True)
+                return
+            try:
+                answer = await generate_reply(uid, character, chat_id)
+            except ProviderError:
+                logger.exception("AI provider request failed during button regeneration")
+                await callback.answer("AI is temporarily unavailable", show_alert=True)
+                return
+            await store.add_chat_message(chat_id, "assistant", answer)
+            await callback.answer("Regenerated")
+            await callback.message.answer(answer, reply_markup=tools_keyboard())
+            return
+        await callback.answer("Unknown action", show_alert=True)
+
+    @dispatcher.callback_query(F.data.startswith("like:"))
+    async def like_character_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        raw_id = callback.data.split(":", 1)[1]
+        if not raw_id.isdigit():
+            await callback.answer("Invalid character", show_alert=True)
+            return
+        character = await store.get_character(int(raw_id))
+        if not character or character.visibility != "public" or character.publication_status != "approved":
+            await callback.answer("Character unavailable", show_alert=True)
+            return
+        liked = await store.toggle_like(uid, character.id)
+        count = await store.like_count(character.id)
+        await callback.answer(("Liked" if liked else "Like removed") + f" · {count}")
+
+    @dispatcher.callback_query(F.data.startswith("report:"))
+    async def report_character_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        raw_id = callback.data.split(":", 1)[1]
+        if not raw_id.isdigit():
+            await callback.answer("Invalid character", show_alert=True)
+            return
+        character = await store.get_character(int(raw_id))
+        if not character or character.visibility != "public" or character.publication_status != "approved":
+            await callback.answer("Character unavailable", show_alert=True)
+            return
+        await store.set_edit_session(uid, character.id, "report")
+        await callback.answer()
+        await callback.message.answer("Briefly describe why you are reporting this character. Send /cancel to stop.")
+
+    @dispatcher.callback_query(F.data.startswith("edit:"))
+    async def edit_character_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        parts = callback.data.split(":")
+        if len(parts) < 3 or not parts[2].isdigit():
+            await callback.answer("Invalid edit action", show_alert=True)
+            return
+        character_id = int(parts[2])
+        character = await store.get_character(character_id)
+        if not character or character.creator_id != uid or character.creator_id == "__fwapp_system__":
+            await callback.answer("Only the creator can edit this character", show_alert=True)
+            return
+        await store.clear_edit_session(uid)
+        await store.delete_creation_draft(uid)
+        if parts[1] == "open":
+            await callback.answer()
+            await callback.message.answer(
+                f"Edit {character.name}\nChoose what you want to change.",
+                reply_markup=edit_fields_keyboard(character_id),
+            )
+            return
+        if parts[1] == "field" and len(parts) == 4:
+            field = parts[3]
+            if field == "tags":
+                await store.set_edit_session(uid, character_id, "tags")
+                await callback.answer()
+                await callback.message.answer("Send comma-separated tags. Send /cancel to stop.")
+                return
+            if field == "nsfw":
+                await callback.answer()
+                await callback.message.answer(
+                    f"18+ mode is currently {'ON' if character.nsfw_enabled else 'OFF'}.",
+                    reply_markup=edit_value_keyboard(character_id, field, character.nsfw_enabled),
+                )
+                return
+            if field == "visibility":
+                await callback.answer()
+                await callback.message.answer(
+                    f"Visibility is currently {character.visibility}.",
+                    reply_markup=edit_value_keyboard(character_id, field, character.visibility == "public"),
+                )
+                return
+            if field not in {"name", "tagline", "description", "personality", "scenario", "first_message"}:
+                await callback.answer("Unknown field", show_alert=True)
+                return
+            await store.set_edit_session(uid, character_id, field)
+            await callback.answer()
+            await callback.message.answer(f"Send the new value for {field.replace('_', ' ')}. Send /cancel to stop.")
+            return
+        if parts[1] == "set" and len(parts) == 5:
+            field, value = parts[3], parts[4]
+            if field not in {"nsfw", "visibility"}:
+                await callback.answer("Invalid setting", show_alert=True)
+                return
+            if field == "visibility" and value == "public":
+                changed = await store.update_character_field(uid, character_id, field, value)
+                if changed:
+                    owner_chat_id = await store.get_owner_chat_id()
+                    destination = owner_chat_id or f"@{OWNER_USERNAME}"
+                    await bot.send_message(
+                        chat_id=destination,
+                        text=f"Public visibility request\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\n18+ mode: {'ON' if character.nsfw_enabled else 'OFF'}",
+                        reply_markup=moderation_keyboard(character_id),
+                    )
+                await callback.answer("Sent for approval" if changed else "Could not request", show_alert=True)
+                return
+            if field == "visibility" and value == "private":
+                changed = await store.update_character_field(uid, character_id, field, value)
+                await callback.answer("Character is now private" if changed else "Could not update", show_alert=True)
+                await callback.message.answer("Visibility updated", reply_markup=edit_fields_keyboard(character_id))
+                return
+            if character.visibility == "public" and character.publication_status == "approved":
+                try:
+                    request_id = await store.request_character_edit(uid, character_id, field, value)
+                except ValueError:
+                    await callback.answer("Could not submit this edit", show_alert=True)
+                    return
+                owner_chat_id = await store.get_owner_chat_id()
+                destination = owner_chat_id or f"@{OWNER_USERNAME}"
+                await bot.send_message(
+                    chat_id=destination,
+                    text=f"Edit approval request for public character\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\nChange: {field} = {value}",
+                    reply_markup=edit_review_keyboard(request_id),
+                )
+                await callback.answer("Edit sent to @felai for approval", show_alert=True)
+                return
+            changed = await store.update_character_field(uid, character_id, field, value)
+            await callback.answer("Updated" if changed else "Could not update", show_alert=True)
+            await callback.message.answer(
+                "Character updated." if changed else "Could not update character.",
+                reply_markup=edit_fields_keyboard(character_id),
+            )
+            return
+        await callback.answer("This edit menu has expired", show_alert=True)
+
+    @dispatcher.callback_query(F.data.startswith("editreview:"))
+    async def edit_review_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message or not await is_owner_user(callback.from_user, callback.message.chat.id):
+            await callback.answer("Only @felai can review edits", show_alert=True)
+            return
+        parts = callback.data.split(":")
+        if len(parts) != 3 or parts[1] not in {"approve", "reject"} or not parts[2].isdigit():
+            await callback.answer("Invalid review action", show_alert=True)
+            return
+        approved = parts[1] == "approve"
+        changed, character_id = await store.review_character_edit(int(parts[2]), approved)
+        if not changed:
+            await callback.answer("This edit was already reviewed", show_alert=True)
+            return
+        await callback.answer("Edit approved" if approved else "Edit rejected", show_alert=True)
+        character = await store.get_character(character_id) if character_id else None
+        if character:
+            try:
+                await bot.send_message(
+                    chat_id=character.creator_id,
+                    text=f"Your requested edit for {character.name} was {'approved and applied' if approved else 'rejected'}.",
+                )
+            except Exception:
+                logger.warning("Could not notify character creator about edit review")
+        await callback.message.answer(
+            f"Edit {'approved' if approved else 'rejected'}"
         )
 
     @dispatcher.callback_query(F.data.startswith("delete:"))
@@ -584,8 +926,9 @@ async def create_runtime():
             "/regenerate  Regenerate the last reply\n"
             "/undo  Remove the last turn\n"
             "/reset  Clear the active chat history\n"
-            "/editchar ID | nsfw | on/off  Toggle mature 18+ mode on your character\n"
-            "/delete ID  Delete a character you created\n"
+            "Most actions are available from the glass-button menus.\n"
+            "/editchar ID | nsfw | on/off  Legacy text command for mature mode\n"
+            "/delete ID  Legacy text command\n"
             "/usage  Check your daily message limit"
         )
 
@@ -602,11 +945,64 @@ async def create_runtime():
             await store.set_owner_chat_id(message.chat.id)
             await store.set_owner_user_id(uid)
 
+        edit_session = await store.get_edit_session(uid)
+        if edit_session and text and not text.startswith("/"):
+            character_id, field = edit_session
+            await store.clear_edit_session(uid)
+            if field.startswith("user:"):
+                action = field.split(":", 1)[1]
+                if action == "persona":
+                    await store.set_persona(uid, text[:2000])
+                    await message.answer("Your persona has been saved", reply_markup=tools_keyboard())
+                elif action == "remember":
+                    await store.add_memory(uid, character_id, text[:2000])
+                    await message.answer("Memory saved for this character", reply_markup=tools_keyboard())
+                elif action == "profile":
+                    parts = text.split("|", 1)
+                    if len(parts) != 2 or not parts[0].strip():
+                        await message.answer("Use: Display name | About you", reply_markup=tools_keyboard())
+                    else:
+                        await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
+                        await message.answer("Creator profile saved", reply_markup=tools_keyboard())
+                return
+            if field == "report":
+                await store.report_character(uid, character_id, text)
+                await message.answer("Report submitted. Thank you.", reply_markup=main_menu_keyboard())
+                return
+            character = await store.get_character(character_id)
+            if not character or character.creator_id != uid:
+                await message.answer("This edit session is no longer available", reply_markup=main_menu_keyboard())
+                return
+            if field == "tags" and not (character.visibility == "public" and character.publication_status == "approved"):
+                await store.set_tags(character_id, text.split(","))
+                await message.answer("Character tags updated.", reply_markup=edit_fields_keyboard(character_id))
+                return
+            if character.visibility == "public" and character.publication_status == "approved":
+                try:
+                    request_id = await store.request_character_edit(uid, character_id, field, text)
+                    owner_chat_id = await store.get_owner_chat_id()
+                    destination = owner_chat_id or f"@{OWNER_USERNAME}"
+                    await bot.send_message(
+                        chat_id=destination,
+                        text=f"Edit approval request for public character\\nCharacter: {character.name}\\nID: {character.id}\\nCreator: {uid}\\nField: {field}\\nNew value: {text[:2500]}",
+                        reply_markup=edit_review_keyboard(request_id),
+                    )
+                    await message.answer("Edit sent to @felai for approval. The public version remains unchanged until approval.", reply_markup=main_menu_keyboard())
+                except Exception:
+                    logger.exception("Could not submit public character edit request")
+                    await message.answer("Could not submit this edit. Please try again.", reply_markup=main_menu_keyboard())
+            else:
+                changed = await store.update_character_field(uid, character_id, field, text)
+                await message.answer("Character updated" if changed else "Could not update character", reply_markup=edit_fields_keyboard(character_id))
+            return
+
         command, _, argument = text.partition(" ")
         command = command.split("@", 1)[0].lower()
         argument = argument.strip()
         if command.startswith("/") and command not in {"/create", "/cancel"}:
             await store.delete_creation_draft(uid)
+        if command.startswith("/"):
+            await store.clear_edit_session(uid)
 
         if not owner and message.text and text and not text.startswith("/"):
             await forward_to_owner(message, uid)
@@ -649,6 +1045,7 @@ async def create_runtime():
 
         if command == "/cancel":
             await store.delete_creation_draft(uid)
+            await store.clear_edit_session(uid)
             await message.answer("Character creation cancelled", reply_markup=main_menu_keyboard())
             return
 

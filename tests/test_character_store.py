@@ -342,3 +342,90 @@ def test_default_model_uses_a_general_assistant_prompt() -> None:
     prompt = build_character_prompt(default, "", [], [])[0]["content"]
     assert "general-purpose AI assistant" in prompt
     assert "not roleplaying a fictional character" in prompt
+
+
+@pytest.mark.asyncio
+async def test_approved_public_character_edits_wait_for_owner_review(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Public Mira", "Original tagline", "Backstory", "Personality",
+        "Scenario", "Hello", "public", publication_status="approved",
+    )
+
+    request_id = await store.request_character_edit("creator", character_id, "tagline", "New tagline")
+    current = await store.get_character(character_id)
+    assert current is not None and current.tagline == "Original tagline"
+
+    with pytest.raises(ValueError):
+        await store.request_character_edit("creator", character_id, "name", "Conflicting edit")
+
+    changed, reviewed_id = await store.review_character_edit(request_id, approved=True)
+    assert changed and reviewed_id == character_id
+    updated = await store.get_character(character_id)
+    assert updated is not None and updated.tagline == "New tagline"
+
+    second_request = await store.request_character_edit("creator", character_id, "nsfw", "on")
+    changed, reviewed_id = await store.review_character_edit(second_request, approved=False)
+    assert changed and reviewed_id == character_id
+    unchanged = await store.get_character(character_id)
+    assert unchanged is not None and unchanged.nsfw_enabled is False
+
+    await store.set_tags(character_id, ["old-tag"])
+    tags_request = await store.request_character_edit("creator", character_id, "tags", "new-tag,another-tag")
+    assert await store.tags(character_id) == ["old-tag"]
+    changed, _ = await store.review_character_edit(tags_request, approved=True)
+    assert changed
+    assert await store.tags(character_id) == ["another-tag", "new-tag"]
+
+
+@pytest.mark.asyncio
+async def test_edit_sessions_are_isolated_and_replaceable(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Tagline", "Backstory", "Personality",
+        "Scenario", "Hello", "private",
+    )
+    await store.set_edit_session("creator", character_id, "name")
+    assert await store.get_edit_session("creator") == (character_id, "name")
+    await store.set_edit_session("creator", character_id, "personality")
+    assert await store.get_edit_session("creator") == (character_id, "personality")
+    await store.clear_edit_session("creator")
+    assert await store.get_edit_session("creator") is None
+
+
+@pytest.mark.asyncio
+async def test_public_character_edits_wait_for_admin_approval(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Original name", "Tagline", "Backstory", "Personality",
+        "Scenario", "Opening", "public", publication_status="approved",
+    )
+
+    request_id = await store.request_character_edit("creator", character_id, "name", "Proposed name")
+    character = await store.get_character(character_id)
+    assert character is not None and character.name == "Original name"
+
+    changed, reviewed_character_id = await store.review_character_edit(request_id, approved=True)
+    assert changed is True
+    assert reviewed_character_id == character_id
+    character = await store.get_character(character_id)
+    assert character is not None and character.name == "Proposed name"
+
+
+@pytest.mark.asyncio
+async def test_rejected_public_character_edit_does_not_change_character(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Original name", "Tagline", "Backstory", "Personality",
+        "Scenario", "Opening", "public", publication_status="approved",
+    )
+
+    request_id = await store.request_character_edit("creator", character_id, "tagline", "New tagline")
+    changed, _ = await store.review_character_edit(request_id, approved=False)
+    assert changed is True
+    character = await store.get_character(character_id)
+    assert character is not None and character.tagline == "Tagline"
