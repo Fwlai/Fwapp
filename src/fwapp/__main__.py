@@ -43,6 +43,7 @@ def username_of(message: Message) -> str:
 
 def main_menu_keyboard():
     builder = InlineKeyboardBuilder()
+    builder.button(text="Default Model", callback_data="menu:default")
     builder.button(text="Discover", callback_data="menu:discover")
     builder.button(text="Create character", callback_data="menu:create")
     builder.button(text="My characters", callback_data="menu:mine")
@@ -54,9 +55,17 @@ def main_menu_keyboard():
 
 def visibility_keyboard(session_token: str):
     builder = InlineKeyboardBuilder()
-    builder.button(text="Public", callback_data=f"create:public:{session_token}")
-    builder.button(text="Private", callback_data=f"create:private:{session_token}")
+    builder.button(text="Public", callback_data=f"create:visibility:public:{session_token}")
+    builder.button(text="Private", callback_data=f"create:visibility:private:{session_token}")
     builder.adjust(2)
+    return builder.as_markup()
+
+
+def nsfw_keyboard(visibility: str, session_token: str):
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Enable 18+ mode", callback_data=f"create:finish:{visibility}:on:{session_token}")
+    builder.button(text="Keep standard mode", callback_data=f"create:finish:{visibility}:off:{session_token}")
+    builder.adjust(1)
     return builder.as_markup()
 
 
@@ -66,7 +75,7 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
     for character in characters:
         label = f"{character.name} · {character.tagline[:32]}".strip(" ·")
         builder.button(text=label[:64], callback_data=f"pick:{character.id}")
-        if owner or character.creator_id == uid:
+        if character.creator_id != "__fwapp_system__" and (owner or character.creator_id == uid):
             builder.button(text=f"Delete · {character.name[:24]}", callback_data=f"delete:ask:{character.id}")
     if page_kind:
         if offset > 0:
@@ -124,6 +133,7 @@ async def create_runtime():
     settings = load_settings()
     store = CharacterStore(settings.database_path, settings.database_url)
     await store.initialize()
+    await store.ensure_default_character()
 
     provider = OpenAICompatibleProvider(
         base_url=settings.ai_base_url,
@@ -212,7 +222,8 @@ async def create_runtime():
         return await provider.complete(prompt)
 
     async def finish_creation(
-        message: Message, uid: str, draft: list[str], visibility: str, session_token: str
+        message: Message, uid: str, draft: list[str], visibility: str, session_token: str,
+        nsfw_enabled: bool = False,
     ):
         if len(draft) != 6 or visibility not in {"public", "private"}:
             await message.answer("I couldn't finish that character. Please try /create again")
@@ -233,6 +244,7 @@ async def create_runtime():
             first_message=draft[5],
             visibility="private",
             publication_status="pending" if is_public_request else "approved",
+            nsfw_enabled=nsfw_enabled,
         )
         await store.set_active_character(uid, character_id)
         chat_id = await store.get_chat_id(uid, character_id)
@@ -245,7 +257,7 @@ async def create_runtime():
                 f"Name: {draft[0]}\nShort description: {draft[1]}\n"
                 f"Backstory: {draft[2]}\nPersonality: {draft[3]}\n"
                 f"Scenario: {draft[4]}\nOpening message: {draft[5]}\n\n"
-                f"Character ID: {character_id}\nCreator ID: {uid}"
+                f"Character ID: {character_id}\nCreator ID: {uid}\n18+ mode: {'enabled' if nsfw_enabled else 'disabled'}"
             )
             try:
                 await bot.send_message(
@@ -279,6 +291,17 @@ async def create_runtime():
             await store.delete_creation_draft(uid)
         if action == "home":
             await callback.message.answer(WELCOME, reply_markup=main_menu_keyboard())
+        elif action == "default":
+            character_id = await store.ensure_default_character()
+            await store.set_active_character(uid, character_id)
+            chat_id = await store.get_chat_id(uid, character_id)
+            history = await store.history(chat_id, 1)
+            character = await store.get_character(character_id)
+            if not history and character and character.first_message:
+                await store.add_chat_message(chat_id, "assistant", character.first_message)
+                await callback.message.answer(character.first_message, reply_markup=main_menu_keyboard())
+            else:
+                await callback.message.answer("default model is selected", reply_markup=main_menu_keyboard())
         elif action == "discover":
             owner = await is_owner_user(callback.from_user, callback.message.chat.id)
             characters = await store.discover(limit=21)
@@ -431,17 +454,23 @@ async def create_runtime():
             await callback.answer("Couldn't identify your account", show_alert=True)
             return
         parts = callback.data.split(":")
-        if len(parts) != 3 or parts[1] not in {"public", "private"}:
-            await callback.answer("This creation button has expired", show_alert=True)
-            return
-        visibility, token = parts[1], parts[2]
         draft = await store.get_creation_draft(uid)
         current_token = await store.get_creation_session_token(uid)
-        if draft is None or not token or token != current_token:
+        if draft is None or not current_token or parts[-1] != current_token:
             await callback.answer("This creation session was cancelled or replaced", show_alert=True)
             return
-        await callback.answer()
-        await finish_creation(callback.message, uid, draft, visibility, token)
+        if len(parts) == 4 and parts[1] == "visibility" and parts[2] in {"public", "private"}:
+            await callback.answer()
+            await callback.message.answer(
+                "Allow mature 18+ roleplay for this character?",
+                reply_markup=nsfw_keyboard(parts[2], current_token),
+            )
+            return
+        if len(parts) == 5 and parts[1] == "finish" and parts[2] in {"public", "private"} and parts[3] in {"on", "off"}:
+            await callback.answer()
+            await finish_creation(callback.message, uid, draft, parts[2], current_token, parts[3] == "on")
+            return
+        await callback.answer("This creation button has expired", show_alert=True)
 
     @dispatcher.callback_query(F.data.startswith("pick:"))
     async def pick_character(callback: CallbackQuery) -> None:
@@ -499,6 +528,7 @@ async def create_runtime():
             "/regenerate  Regenerate the last reply\n"
             "/undo  Remove the last turn\n"
             "/reset  Clear the active chat history\n"
+            "/editchar ID | nsfw | on/off  Toggle mature 18+ mode on your character\n"
             "/delete ID  Delete a character you created\n"
             "/usage  Check your daily message limit"
         )
@@ -573,18 +603,22 @@ async def create_runtime():
                 await message.answer(CREATE_PROMPTS[0])
                 return
             parts = [part.strip() for part in argument.split("|")]
-            if len(parts) != 7 or not all(parts[:6]):
+            if len(parts) not in {7, 8} or not all(parts[:6]):
                 await message.answer(
-                    "Use this format\nName | Short description | Backstory | Personality | Scenario | First message | public or private"
+                    "Use this format\nName | Short description | Backstory | Personality | Scenario | First message | public or private | optional: nsfw"
                 )
                 return
             visibility = parts[6].lower()
             if visibility not in {"public", "private"}:
                 await message.answer("The last field must be public or private")
                 return
+            nsfw_enabled = len(parts) == 8 and parts[7].lower() in {"nsfw", "yes", "on", "true", "1"}
+            if len(parts) == 8 and parts[7].lower() not in {"nsfw", "yes", "on", "true", "1", "no", "off", "false", "0"}:
+                await message.answer("The optional final field must be nsfw or safe")
+                return
             session_token = uuid4().hex[:12]
             await store.save_creation_draft(uid, parts[:6], session_token)
-            await finish_creation(message, uid, parts[:6], visibility, session_token)
+            await finish_creation(message, uid, parts[:6], visibility, session_token, nsfw_enabled)
             return
 
         if command == "/mine":
@@ -717,6 +751,9 @@ async def create_runtime():
             field = parts[1].strip()
             value = parts[2].strip()
             changed = await store.update_character_field(uid, int(parts[0].strip()), field, value)
+            if changed and field == "nsfw":
+                await message.answer("Mature 18+ mode enabled" if value.lower() in {"on", "true", "yes", "1"} else "Mature 18+ mode disabled")
+                return
             if changed and field == "visibility" and value == "public":
                 character = await store.get_character(int(parts[0].strip()))
                 if character:
@@ -852,7 +889,10 @@ async def create_runtime():
                 return
             visibility = text.lower()
             if visibility in {"public", "private"}:
-                await finish_creation(message, uid, draft, visibility, session_token)
+                await message.answer(
+                    "Allow mature 18+ roleplay for this character?",
+                    reply_markup=nsfw_keyboard(visibility, session_token),
+                )
             else:
                 await message.answer(
                     "Choose public or private",
