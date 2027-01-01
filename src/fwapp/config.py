@@ -5,8 +5,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-OPENROUTER_DEFAULT_MODEL = "openai/gpt-oss-120b"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_DEFAULT_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
 
 
 @dataclass(frozen=True)
@@ -15,6 +15,7 @@ class Settings:
     ai_api_key: str
     ai_base_url: str
     ai_model: str
+    ai_models: tuple[str, ...]
     ai_timeout_seconds: float
     database_path: Path
     database_url: str
@@ -29,9 +30,10 @@ def load_settings() -> Settings:
 
     return Settings(
         soroush_bot_token=token,
-        ai_api_key=(os.getenv("OPENROUTER_API_KEY") or os.getenv("AI_API_KEY", "")).strip(),
-        ai_base_url=os.getenv("AI_BASE_URL", OPENROUTER_BASE_URL).rstrip("/"),
-        ai_model=os.getenv("AI_MODEL", OPENROUTER_DEFAULT_MODEL).strip(),
+        ai_api_key=os.getenv("AI_API_KEY", "").strip(),
+        ai_base_url=os.getenv("AI_BASE_URL", GROQ_BASE_URL).rstrip("/"),
+        ai_model=os.getenv("DEFAULT_AI_MODEL", GROQ_DEFAULT_MODELS[0]).strip(),
+        ai_models=tuple(model.strip() for model in os.getenv("AI_MODELS", ",".join(GROQ_DEFAULT_MODELS)).split(",") if model.strip()),
         ai_timeout_seconds=float(os.getenv("AI_TIMEOUT_SECONDS", "60")),
         database_path=Path(os.getenv("DATABASE_PATH", "data/fwapp.sqlite3")),
         database_url=os.getenv("DATABASE_URL", "").strip(),
