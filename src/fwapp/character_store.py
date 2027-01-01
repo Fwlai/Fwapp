@@ -270,3 +270,6 @@ class CharacterStore:
             await db.execute("DELETE FROM character_messages WHERE chat_id=? AND id>=?", (chat_id, row[0]))
             await db.commit()
         return True
+
+    async def full_history(self, chat_id: int) -> list[dict[str, str]]:
+        return await self.history(chat_id, 2000)
