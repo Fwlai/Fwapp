@@ -5,8 +5,8 @@ import pytest
 from fwapp.startup import WakeGate
 
 
-def message_update(chat_id: int):
-    message = SimpleNamespace(chat=SimpleNamespace(id=chat_id))
+def message_update(chat_id: int, date: int | None = None):
+    message = SimpleNamespace(chat=SimpleNamespace(id=chat_id), date=date)
     return SimpleNamespace(event=message)
 
 
@@ -21,7 +21,7 @@ class FakeBot:
 @pytest.mark.asyncio
 async def test_wake_gate_sends_one_panel_per_chat_and_discards_every_startup_message():
     now = [100.0]
-    gate = WakeGate("START", grace_seconds=30, clock=lambda: now[0])
+    gate = WakeGate("START", grace_seconds=30, clock=lambda: now[0], wall_clock=lambda: 1000)
     bot = FakeBot()
 
     assert await gate.discard_if_waking(message_update(7), bot)
@@ -37,9 +37,19 @@ async def test_wake_gate_sends_one_panel_per_chat_and_discards_every_startup_mes
 
 
 @pytest.mark.asyncio
+async def test_late_delivery_of_an_offline_message_is_still_discarded():
+    now = [200.0]
+    gate = WakeGate("START", grace_seconds=30, clock=lambda: now[0], wall_clock=lambda: 1000)
+    bot = FakeBot()
+
+    assert await gate.discard_if_waking(message_update(7, date=900), bot)
+    assert [item["chat_id"] for item in bot.sent] == [7]
+
+
+@pytest.mark.asyncio
 async def test_callback_updates_are_deduplicated_by_their_message_chat():
     now = [1.0]
-    gate = WakeGate("START", grace_seconds=10, clock=lambda: now[0])
+    gate = WakeGate("START", grace_seconds=10, clock=lambda: now[0], wall_clock=lambda: 1000)
     bot = FakeBot()
     callback = SimpleNamespace(message=SimpleNamespace(chat=SimpleNamespace(id=42)))
     update = SimpleNamespace(event=callback)
@@ -51,7 +61,7 @@ async def test_callback_updates_are_deduplicated_by_their_message_chat():
 
 @pytest.mark.asyncio
 async def test_wake_gate_discards_non_message_updates_without_sending_panel():
-    gate = WakeGate("START", grace_seconds=10, clock=lambda: 1.0)
+    gate = WakeGate("START", grace_seconds=10, clock=lambda: 1.0, wall_clock=lambda: 1000)
     bot = FakeBot()
 
     assert await gate.discard_if_waking(SimpleNamespace(event=None), bot)
