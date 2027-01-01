@@ -219,6 +219,46 @@ async def main() -> None:
                 await message.answer("تاریخچه این گفت‌وگو پاک شد. حافظه‌های ذخیره‌شده باقی ماندند.")
                 return
 
+            if command in {"/regenerate", "/edit", "/undo"}:
+                active_id = await store.get_active_character(uid)
+                if not active_id:
+                    await message.answer("اول یک شخصیت انتخاب کن: /discover")
+                    return
+                chat_id = await store.get_chat_id(uid, active_id)
+                character = await store.get_character(active_id)
+                if not character:
+                    await message.answer("شخصیت فعال پیدا نشد.")
+                    return
+                if command == "/undo":
+                    changed = await store.remove_last_turn(chat_id)
+                    await message.answer("آخرین نوبت حذف شد." if changed else "نوبتی برای حذف وجود ندارد.")
+                    return
+                if command == "/edit":
+                    if not argument:
+                        await message.answer("متن جدید را بنویس: /edit متن جدید")
+                        return
+                    changed = await store.replace_last_user_message(chat_id, argument)
+                    if not changed:
+                        await message.answer("پیامی برای ویرایش وجود ندارد.")
+                        return
+                else:
+                    changed = await store.remove_last_assistant_message(chat_id)
+                    if not changed:
+                        await message.answer("پاسخی برای بازتولید وجود ندارد.")
+                        return
+                history = await store.history(chat_id, settings.max_history_messages)
+                memories = await store.memories(uid, active_id)
+                persona = await store.get_persona(uid)
+                prompt = build_character_prompt(character, persona, memories, history)
+                try:
+                    answer = await provider.complete(prompt)
+                except ProviderError:
+                    await message.answer("سرویس هوش مصنوعی فعلاً پاسخ نمی‌دهد.")
+                    return
+                await store.add_chat_message(chat_id, "assistant", answer)
+                await message.answer(answer)
+                return
+
             if command == "/delete":
                 if not argument.isdigit():
                     await message.answer("شناسه شخصیت خودت را وارد کن: /delete 12")
