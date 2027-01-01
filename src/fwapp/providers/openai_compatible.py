@@ -14,7 +14,7 @@ class OpenAICompatibleProvider:
 
     async def complete(self, messages: list[dict[str, str]]) -> str:
         if not self.api_key or not self.model:
-            raise ProviderError("AI provider is not configured. Set AI_API_KEY and AI_MODEL.")
+            raise ProviderError("AI provider is not configured. Set OPENROUTER_API_KEY and AI_MODEL.")
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
