@@ -49,6 +49,7 @@ def main_menu_keyboard():
     builder.button(text="My characters", callback_data="menu:mine")
     builder.button(text="Chat tools", callback_data="menu:tools")
     builder.button(text="Edit my characters", callback_data="menu:mine")
+    builder.button(text="Admin review", callback_data="menu:admin")
     builder.button(text="Help", callback_data="menu:help")
     builder.button(text="Announcements", url="https://splus.ir/Fwapp")
     builder.adjust(2, 2, 1)
@@ -412,6 +413,22 @@ async def create_runtime():
                 )
         elif action == "tools":
             await callback.message.answer("Chat tools", reply_markup=tools_keyboard())
+        elif action == "admin":
+            owner = await is_owner_user(callback.from_user, callback.message.chat.id)
+            if not owner:
+                await callback.answer("Only @felai can review requests", show_alert=True)
+                return
+            characters = await store.pending_public(limit=21)
+            has_next = len(characters) > 20
+            characters = characters[:20]
+            if not characters:
+                await callback.message.answer("No public characters are waiting for approval", reply_markup=main_menu_keyboard())
+            else:
+                details = await character_list_text(characters, store)
+                await callback.message.answer(
+                    "Pending public characters\\n\\n" + details,
+                    reply_markup=pending_keyboard(characters, 0, has_next),
+                )
         elif action == "help":
             await callback.message.answer(help_text(), reply_markup=main_menu_keyboard())
 
