@@ -5,6 +5,8 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 ## Implemented
 
 - Soroush Plus bot integration with `aiosplus`
+- Groq AI integration through its OpenAI-compatible Chat Completions API
+- GPT-OSS 120B as the default Groq model, configurable through environment variables
 - Public character discovery and search
 - Character creation with name, tagline, backstory, personality, scenario, first message and visibility
 - Private characters accessible only to their creator
@@ -51,7 +53,12 @@ Mira | A stranded astronaut | Raised aboard a remote orbital station | Reserved,
 
 ## Configuration
 
-Copy `.env.example` to `.env` and set `SOROUSH_BOT_TOKEN`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `DATABASE_PATH` and `MAX_HISTORY_MESSAGES`.
+Copy `.env.example` to `.env` and set:
+
+- `SOROUSH_BOT_TOKEN`: your Soroush Plus bot token
+- `GROQ_API_KEY`: your Groq API key
+
+The default Groq endpoint is `https://api.groq.com/openai/v1` and the default model is `openai/gpt-oss-120b`. You can override them with `AI_BASE_URL` and `AI_MODEL`. For backwards compatibility, `AI_API_KEY` is accepted if `GROQ_API_KEY` is not set.
 
 Never commit real bot tokens or provider API keys. Use host environment variables or GitHub Actions secrets.
 
@@ -67,7 +74,7 @@ cp .env.example .env
 python -m fwapp
 ```
 
-The AI adapter currently targets the common `POST /chat/completions` API shape. Providers with different authentication or request formats need a dedicated adapter.
+GitHub Actions runs checks only; the polling bot must run on an always-on host.
 
 ## Not finished yet
 
@@ -79,6 +86,6 @@ This is a substantial bot-side foundation, not a feature-identical Chai clone. S
 - Message-level media, voice and image generation
 - Admin moderation workflow for reports
 - Rate limits, block lists, data export and account deletion
-- Live end-to-end verification with a real Soroush Plus bot token and a configured AI provider
+- Live end-to-end verification with a real Soroush Plus bot token and Groq API key
 
-Soroush Plus bot UI limits the experience compared with a native app. GitHub Actions runs checks only; the polling bot must run on an always-on host.
+Soroush Plus bot UI limits the experience compared with a native app.
