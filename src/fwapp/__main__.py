@@ -43,7 +43,7 @@ def username_of(message: Message) -> str:
 
 def main_menu_keyboard():
     builder = InlineKeyboardBuilder()
-    builder.button(text="Default Model", callback_data="menu:default")
+    builder.button(text="default model", callback_data="menu:default")
     builder.button(text="Discover", callback_data="menu:discover")
     builder.button(text="Create character", callback_data="menu:create")
     builder.button(text="My characters", callback_data="menu:mine")
