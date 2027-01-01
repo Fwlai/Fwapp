@@ -1,36 +1,41 @@
 # Fwapp
 
-Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus. Its product direction is inspired by character-chat platforms such as Chai: discover fictional characters, create your own, and continue conversations with persistent character context.
+Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, inspired by the character discovery and roleplay experience of Chai.
 
-## Implemented foundation
+## Implemented
 
-- Soroush Plus bot integration through `aiosplus`
+- Soroush Plus bot integration with `aiosplus`
 - Public character discovery and search
-- Character creation with name, tagline, backstory, personality, scenario, first message, and private/public visibility
-- Per-user, per-character chat histories
-- User persona shared as context across roleplay chats
-- Explicit long-term memories scoped to one user and one character
-- Character-aware roleplay prompt engine with language matching and continuity instructions
-- Edit the last user turn, regenerate the last character reply, or undo the last turn
-- Character tags, likes, reports, and creator profiles
-- SQLite persistence
-- Configurable AI provider endpoint and model
-- GitHub Actions CI
+- Character creation with name, tagline, backstory, personality, scenario, first message and visibility
+- Private characters accessible only to their creator
+- Independent chat history for each user and character
+- User persona and explicit per-character memories
+- Automatic continuity summaries for long roleplay conversations
+- Edit latest user turn, regenerate latest character response and undo latest turn
+- Character tags, likes, reports and creator profiles
+- SQLite persistence and configurable AI endpoint/model
+- GitHub Actions compile and test checks
 
 ## Commands
 
-- `/start` - welcome
-- `/help` - command guide
-- `/discover [query]` - search public characters
-- `/create` - create a character
+- `/start`, `/help`
+- `/discover [query]` - find public characters
+- `/create` - create a character using the seven-field format below
 - `/mine` - list your characters
 - `/chat <id>` - select a character
+- `/editchar <id> | <field> | <value>` - edit a character you own
+- `/tags <id> tag1,tag2` - set tags on your character
+- `/like <id>` - like or unlike a public character
+- `/report <id> <reason>` - report a character
+- `/profile <name> | <bio>` - set your creator profile
+- `/creator <character-id>` - view a character creator's profile
 - `/persona <text>` - set your roleplay persona
-- `/remember <text>` - save a memory for the active character
-- `/memory` - list memories for the active character
-- `/reset` - clear the active character chat history
+- `/remember <text>`, `/memory` - manage memories for the active character
+- `/edit <text>` - edit your latest user message and regenerate the reply
+- `/regenerate` - regenerate the latest character reply
+- `/undo` - remove the latest user turn and reply
+- `/reset` - clear the active chat history and its continuity summary
 - `/delete <id>` - delete a character you created
-- `/editchar <id> | <field> | <value>` - edit a character field (`name`, `tagline`, `description`, `personality`, `scenario`, `first_message`, `visibility`)
 
 Character creation uses seven pipe-separated fields:
 
@@ -41,21 +46,14 @@ Name | Short description | Backstory | Personality and voice | Current scenario 
 Example:
 
 ```text
-Mira | A stranded astronaut | Raised aboard a remote orbital station | Reserved, observant, quietly funny | The station is losing power | "Is someone there? The emergency lights just went out..." | private
+Mira | A stranded astronaut | Raised aboard a remote orbital station | Reserved, observant, quietly funny | The station is losing power | Is someone there? The emergency lights just went out... | private
 ```
 
 ## Configuration
 
-Copy `.env.example` to `.env` and set:
+Copy `.env.example` to `.env` and set `SOROUSH_BOT_TOKEN`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, `DATABASE_PATH` and `MAX_HISTORY_MESSAGES`.
 
-- `SOROUSH_BOT_TOKEN`
-- `AI_API_KEY`
-- `AI_BASE_URL`
-- `AI_MODEL`
-- `DATABASE_PATH`
-- `MAX_HISTORY_MESSAGES`
-
-Never commit real bot tokens or provider API keys. For deployment, configure them as host environment variables or GitHub Actions secrets.
+Never commit real bot tokens or provider API keys. Use host environment variables or GitHub Actions secrets.
 
 ## Run locally
 
@@ -69,17 +67,18 @@ cp .env.example .env
 python -m fwapp
 ```
 
-The provider currently targets the common `POST /chat/completions` API shape. Provider-specific authentication or request formats may need a dedicated adapter.
+The AI adapter currently targets the common `POST /chat/completions` API shape. Providers with different authentication or request formats need a dedicated adapter.
 
-## Important status
+## Not finished yet
 
-This is an early functional foundation, not a finished clone of Chai. The bot-side character catalog, creation, roleplay context, per-character history, persona, and explicit memory are implemented. The following still need work and live verification:
+This is a substantial bot-side foundation, not a feature-identical Chai clone. Still missing:
 
-- Rich multi-step character creator, avatar uploads, tags, categories, likes, and creator profiles
-- Rich multi-step character creator, avatar uploads, categories, and creator discovery
-- Automatic continuity summaries for long roleplay chats, plus explicit per-character memories
-- Rate limiting, moderation, reporting, and privacy/export controls
-- Soroush Plus live integration tests and deployment on an always-on host
-- UI limitations of Soroush Plus compared with a native mobile app
+- Avatar uploads and rich character cards
+- Multi-step guided character creation and richer discovery categories
+- Browsing creator profiles and sorting by popularity
+- Message-level media, voice and image generation
+- Admin moderation workflow for reports
+- Rate limits, block lists, data export and account deletion
+- Live end-to-end verification with a real Soroush Plus bot token and a configured AI provider
 
-GitHub Actions runs checks; it is not a permanent host for the polling bot.
+Soroush Plus bot UI limits the experience compared with a native app. GitHub Actions runs checks only; the polling bot must run on an always-on host.
