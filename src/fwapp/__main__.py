@@ -136,6 +136,7 @@ async def create_runtime():
                 BotCommand(command="discover", description="Find public characters"),
                 BotCommand(command="create", description="Create a character"),
                 BotCommand(command="mine", description="Show your characters"),
+                BotCommand(command="admin", description="Review public character requests"),
                 BotCommand(command="help", description="Show all commands"),
                 BotCommand(command="usage", description="Check your daily message limit"),
             ]
@@ -696,12 +697,34 @@ async def create_runtime():
             if len(parts) != 3 or not parts[0].strip().isdigit():
                 await message.answer("Use /editchar ID | field | value")
                 return
-            changed = await store.update_character_field(
-                uid, int(parts[0].strip()), parts[1].strip(), parts[2].strip()
-            )
-            await message.answer(
-                "Character updated" if changed else "Invalid field or you don't own that character"
-            )
+            field = parts[1].strip()
+            value = parts[2].strip()
+            changed = await store.update_character_field(uid, int(parts[0].strip()), field, value)
+            if changed and field == "visibility" and value == "public":
+                character = await store.get_character(int(parts[0].strip()))
+                if character:
+                    owner_chat_id = await store.get_owner_chat_id()
+                    destination = owner_chat_id or f"@{OWNER_USERNAME}"
+                    review_text = (
+                        "Public visibility request for an existing character\n\n"
+                        f"Name: {character.name}\nShort description: {character.tagline}\n"
+                        f"Backstory: {character.description}\nPersonality: {character.personality}\n"
+                        f"Scenario: {character.scenario}\nOpening message: {character.first_message}\n\n"
+                        f"Character ID: {character.id}\nCreator ID: {uid}"
+                    )
+                    try:
+                        await bot.send_message(
+                            chat_id=destination,
+                            text=review_text,
+                            reply_markup=moderation_keyboard(character.id),
+                        )
+                    except Exception:
+                        logger.exception("Could not deliver the public character review request to @felai")
+                await message.answer("Public visibility requested. The character stays private until @felai approves it.")
+            else:
+                await message.answer(
+                    "Character updated" if changed else "Invalid field or you don't own that character"
+                )
             return
 
         if command == "/tags":
