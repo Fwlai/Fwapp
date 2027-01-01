@@ -816,6 +816,13 @@ class CharacterStore:
                 (character_id, creator_id),
             )
             row = await cursor.fetchone()
+            if row:
+                pending = await db.execute(
+                    "SELECT id FROM character_edit_requests WHERE character_id=? AND status='pending' LIMIT 1",
+                    (character_id,),
+                )
+                if await pending.fetchone():
+                    raise ValueError("An edit request is already waiting for review")
             if not row:
                 raise ValueError("Character is not an approved public character owned by this user")
             payload = {key: row[key] for key in ("name", "tagline", "description", "personality", "scenario", "first_message", "nsfw_enabled")}
