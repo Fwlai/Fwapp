@@ -61,7 +61,39 @@ class CharacterStore:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(user_id, character_id, content)
                 );
+                CREATE TABLE IF NOT EXISTS character_creation_drafts (
+                    user_id TEXT PRIMARY KEY,
+                    fields_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
             """)
+            await db.commit()
+
+
+    async def save_creation_draft(self, user_id: str, fields: list[str]) -> None:
+        import json
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO character_creation_drafts(user_id,fields_json)
+                VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET
+                fields_json=excluded.fields_json,updated_at=CURRENT_TIMESTAMP""",
+                (user_id, json.dumps(fields, ensure_ascii=False)),
+            )
+            await db.commit()
+
+    async def get_creation_draft(self, user_id: str) -> list[str] | None:
+        import json
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT fields_json FROM character_creation_drafts WHERE user_id=?",
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+        return json.loads(row[0]) if row else None
+
+    async def delete_creation_draft(self, user_id: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("DELETE FROM character_creation_drafts WHERE user_id=?", (user_id,))
             await db.commit()
 
     def _to_character(self, row) -> Character:
