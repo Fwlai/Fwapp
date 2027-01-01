@@ -22,7 +22,7 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 
 - `/start`, `/help`
 - `/discover [query]` - find public characters
-- `/create` - create a character using the seven-field format below
+- `/create` - create a character through a persistent, seven-step guided flow (or pass all seven fields at once)
 - `/mine` - list your characters
 - `/chat <id>` - select a character
 - `/editchar <id> | <field> | <value>` - edit a character you own
@@ -38,8 +38,9 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 - `/undo` - remove the latest user turn and reply
 - `/reset` - clear the active chat history and its continuity summary
 - `/delete <id>` - delete a character you created
+- `/cancel` - cancel an in-progress guided character creation
 
-Character creation uses seven pipe-separated fields:
+Guided creation asks for each field in order and saves progress between messages, so the flow can survive a bot restart. You can cancel it with `/cancel`. For faster creation, the one-message format is still supported and uses seven pipe-separated fields:
 
 ```text
 Name | Short description | Backstory | Personality and voice | Current scenario | First message | public or private
