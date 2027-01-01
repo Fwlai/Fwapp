@@ -807,7 +807,7 @@ class CharacterStore:
 
     async def request_character_edit(self, creator_id: str, character_id: int, field: str, value: str) -> int:
         import json
-        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "nsfw"}
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "nsfw", "tags"}
         if field not in allowed:
             raise ValueError("Unsupported edit field")
         async with self._connect() as db:
@@ -827,8 +827,12 @@ class CharacterStore:
             if not row:
                 raise ValueError("Character is not an approved public character owned by this user")
             payload = {key: row[key] for key in ("name", "tagline", "description", "personality", "scenario", "first_message", "nsfw_enabled")}
+            tags_cursor = await db.execute("SELECT tag FROM character_tags WHERE character_id=? ORDER BY tag", (character_id,))
+            payload["tags"] = [tag_row[0] for tag_row in await tags_cursor.fetchall()]
             if field == "nsfw":
                 payload["nsfw_enabled"] = value.lower() in {"on", "true", "yes", "1"}
+            elif field == "tags":
+                payload["tags"] = list(dict.fromkeys(tag.strip().lower() for tag in value.split(",") if tag.strip()))[:20]
             else:
                 payload[field] = value[:4000]
             inserted = await db.execute(
@@ -857,6 +861,10 @@ class CharacterStore:
                     (payload["name"],payload["tagline"],payload["description"],payload["personality"],
                      payload["scenario"],payload["first_message"],payload["nsfw_enabled"],character_id),
                 )
+                if "tags" in payload:
+                    await db.execute("DELETE FROM character_tags WHERE character_id=?", (character_id,))
+                    for tag in payload["tags"]:
+                        await db.execute("INSERT OR IGNORE INTO character_tags(character_id,tag) VALUES (?,?)", (character_id, tag))
             await db.execute(
                 "UPDATE character_edit_requests SET status=? WHERE id=? AND status='pending'",
                 ("approved" if approved else "rejected", request_id),
