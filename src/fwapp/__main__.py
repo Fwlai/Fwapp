@@ -53,6 +53,26 @@ async def main() -> None:
     bot = Bot(token=settings.soroush_bot_token)
     dispatcher = Dispatcher()
 
+    async def generate_reply(uid: str, character, chat_id: int) -> str:
+        all_history = await store.full_history(chat_id)
+        summary = await store.get_summary(chat_id)
+        limit = settings.max_history_messages
+        if len(all_history) > limit * 2 and len(all_history) % 10 == 0:
+            older = all_history[:-limit]
+            summary_input = [
+                {"role": "system", "content": "Summarize this roleplay history for continuity. Preserve events in order, relationships, emotional changes, important objects, promises and unresolved plot threads. Do not invent details. Be concise."},
+                {"role": "user", "content": (summary + "\n\n" if summary else "") + "\n".join(m["role"] + ": " + m["content"] for m in older)},
+            ]
+            try:
+                summary = await provider.complete(summary_input)
+                await store.set_summary(chat_id, summary)
+            except ProviderError:
+                logger.warning("Conversation summarization failed")
+        memories = await store.memories(uid, character.id)
+        persona = await store.get_persona(uid)
+        prompt = build_character_prompt(character, persona, memories, all_history[-limit:], summary)
+        return await provider.complete(prompt)
+
     async def activate_character(user_id: str, character_id: int, reply) -> None:
         character = await store.get_character(character_id)
         if not character:
@@ -338,18 +358,12 @@ async def main() -> None:
             return
         chat_id = await store.get_chat_id(uid, active_id)
         await store.add_chat_message(chat_id, "user", text)
-        history = await store.history(chat_id, settings.max_history_messages)
-        memories = await store.memories(uid, active_id)
-        persona = await store.get_persona(uid)
-        prompt = build_character_prompt(character, persona, memories, history)
-
         try:
-            answer = await provider.complete(prompt)
+            answer = await generate_reply(uid, character, chat_id)
         except ProviderError:
             logger.exception("AI provider request failed")
             await message.answer("فعلاً سرویس هوش مصنوعی پاسخ نمی‌دهد. پیام تو ذخیره شده؛ کمی بعد دوباره تلاش کن.")
             return
-
         await store.add_chat_message(chat_id, "assistant", answer)
         await message.answer(answer)
 
