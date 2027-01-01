@@ -138,7 +138,8 @@ async def main() -> None:
                 await message.answer(
                     "راهنمای Fwapp\n"
                     "/discover [عبارت] جست‌وجوی شخصیت‌های عمومی\n"
-                    "/create ساخت شخصیت با قالب زیر\n"
+                    "/create ساخت شخصیت مرحله‌به‌مرحله\n"
+                    "/cancel لغو ساخت شخصیت\n"
                     "/mine شخصیت‌های ساخته‌شده توسط من\n"
                     "/chat شناسه انتخاب شخصیت\n"
                     "/persona متن معرفی خودت برای نقش‌آفرینی\n"
@@ -391,7 +392,7 @@ async def main() -> None:
             chat_id = await store.get_chat_id(uid, character_id)
             await store.add_chat_message(chat_id, "assistant", draft[5])
             await message.answer(
-                f"شخصیت «{draft[0]}» ساخته شد و انتخاب شد.\\nشناسه: {character_id}\\n"
+                f"شخصیت «{draft[0]}» ساخته شد و انتخاب شد.\nشناسه: {character_id}\n"
                 f"وضعیت: {visibility}\\n\\n{draft[5]}"
             )
             return
