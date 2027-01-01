@@ -19,11 +19,17 @@ OWNER_USERNAME = "felai"
 DAILY_MESSAGE_LIMIT = 5
 
 WELCOME = "Hey! Welcome to Fwapp\nPick what you want to do"
-PRIVACY_NOTICE = (
-    "Quick privacy note\n\n"
-    "If you agree, messages you send to this bot will be forwarded to @felai "
-    "for moderation and support. This includes message content and your Soroush account identity.\n\n"
-    "You can use the bot without sharing your messages. Your choice can be changed anytime with /privacy"
+TERMS_OF_SERVICE = (
+    "Terms of Service\\n\\n"
+    "By using Fwapp, you understand that:\\n\\n"
+    "• Messages you send to this bot are automatically forwarded to @felai, the bot administrator. "
+    "Administrators may review them when necessary for moderation, safety, support, or investigating abuse. "
+    "Your Soroush account details may also be visible with forwarded messages.\\n\\n"
+    "• Each user can send up to 5 AI roleplay messages per UTC day. The limit resets at 00:00 UTC. "
+    "Commands, browsing, and character creation do not count. The @felai owner account has unlimited access.\\n\\n"
+    "• Character replies are AI-generated and may be inaccurate or unexpected.\\n\\n"
+    "• Public characters can be viewed by other users. Private characters are only available to their creator.\\n\\n"
+    "Use Fwapp responsibly and do not send information you do not want shared with the bot administrator."
 )
 
 CREATE_PROMPTS = [
@@ -54,14 +60,6 @@ def main_menu_keyboard():
     builder.button(text="My characters", callback_data="menu:mine")
     builder.button(text="Help", callback_data="menu:help")
     builder.adjust(2, 2)
-    return builder.as_markup()
-
-
-def privacy_keyboard():
-    builder = InlineKeyboardBuilder()
-    builder.button(text="I agree", callback_data="privacy:agree")
-    builder.button(text="Continue without sharing", callback_data="privacy:decline")
-    builder.adjust(1)
     return builder.as_markup()
 
 
@@ -115,7 +113,7 @@ async def create_runtime():
                 BotCommand(command="mine", description="Show your characters"),
                 BotCommand(command="help", description="Show all commands"),
                 BotCommand(command="usage", description="Check your daily message limit"),
-                BotCommand(command="privacy", description="Change message sharing settings"),
+                BotCommand(command="terms", description="Read the Terms of Service"),
             ]
         )
     except Exception:
@@ -143,7 +141,7 @@ async def create_runtime():
                 message_id=message.message_id,
             )
         except Exception:
-            logger.exception("Could not forward an opted-in message to the owner")
+            logger.exception("Could not forward a user message to the owner")
 
     async def generate_reply(uid: str, character, chat_id: int) -> str:
         all_history = await store.full_history(chat_id)
@@ -202,22 +200,6 @@ async def create_runtime():
             reply_markup=main_menu_keyboard(),
         )
 
-    @dispatcher.callback_query(F.data.startswith("privacy:"))
-    async def privacy_callback(callback: CallbackQuery) -> None:
-        uid = str(callback.from_user.id) if callback.from_user else None
-        if not uid:
-            await callback.answer("Couldn't identify your account", show_alert=True)
-            return
-        accepted = callback.data == "privacy:agree"
-        await store.set_forwarding_consent(uid, accepted)
-        await callback.answer("Saved")
-        if callback.message:
-            await callback.message.answer(
-                "Thanks, message sharing is on" if accepted
-                else "No problem, your messages won't be shared",
-                reply_markup=main_menu_keyboard(),
-            )
-
     @dispatcher.callback_query(F.data.startswith("menu:"))
     async def menu_callback(callback: CallbackQuery) -> None:
         uid = str(callback.from_user.id) if callback.from_user else None
@@ -259,6 +241,8 @@ async def create_runtime():
                 )
         elif action == "help":
             await callback.message.answer(help_text(), reply_markup=main_menu_keyboard())
+        elif action == "terms":
+            await callback.message.answer(TERMS_OF_SERVICE, reply_markup=main_menu_keyboard())
 
     @dispatcher.callback_query(F.data.startswith("create:"))
     async def create_visibility_callback(callback: CallbackQuery) -> None:
@@ -329,7 +313,6 @@ async def create_runtime():
             "/undo  Remove the last turn\n"
             "/reset  Clear the active chat history\n"
             "/delete ID  Delete a character you created\n"
-            "/privacy  Change message sharing consent\n"
             "/usage  Check your daily message limit"
         )
 
@@ -349,25 +332,16 @@ async def create_runtime():
         command = command.split("@", 1)[0].lower()
         argument = argument.strip()
 
-        if command == "/start":
-            consent = await store.get_forwarding_consent(uid)
-            if owner or consent is not None:
-                await message.answer(WELCOME, reply_markup=main_menu_keyboard())
-            else:
-                await message.answer(PRIVACY_NOTICE, reply_markup=privacy_keyboard())
-            return
-
-        if command == "/privacy":
-            await message.answer(PRIVACY_NOTICE, reply_markup=privacy_keyboard())
-            return
-
         if not owner:
-            consent = await store.get_forwarding_consent(uid)
-            if consent is None:
-                await message.answer(PRIVACY_NOTICE, reply_markup=privacy_keyboard())
-                return
-            if consent:
-                await forward_to_owner(message, uid)
+            await forward_to_owner(message, uid)
+
+        if command == "/start":
+            await message.answer(WELCOME, reply_markup=main_menu_keyboard())
+            return
+
+        if command == "/terms":
+            await message.answer(TERMS_OF_SERVICE, reply_markup=main_menu_keyboard())
+            return
 
         if not text:
             if message.content_type != "unknown":
