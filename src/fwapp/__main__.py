@@ -268,7 +268,10 @@ async def create_runtime():
         if action == "home":
             await callback.message.answer(WELCOME, reply_markup=main_menu_keyboard())
         elif action == "discover":
-            characters = await store.discover()
+            owner = await is_owner_user(callback.from_user, callback.message.chat.id)
+            characters = await store.discover(limit=21)
+            has_next = len(characters) > 20
+            characters = characters[:20]
             if not characters:
                 await callback.message.answer(
                     "No public characters yet. Be the first to create one",
@@ -278,14 +281,17 @@ async def create_runtime():
                 details = await character_list_text(characters, store)
                 await callback.message.answer(
                     "Pick a character\n\n" + details,
-                    reply_markup=character_keyboard(characters),
+                    reply_markup=character_keyboard(characters, uid, owner, "discover", 0, has_next),
                 )
         elif action == "create":
             session_token = uuid4().hex[:12]
             await store.save_creation_draft(uid, [], session_token)
             await callback.message.answer(CREATE_PROMPTS[0])
         elif action == "mine":
-            characters = await store.mine(uid)
+            owner = await is_owner_user(callback.from_user, callback.message.chat.id)
+            characters = await store.mine(uid, limit=21)
+            has_next = len(characters) > 20
+            characters = characters[:20]
             if not characters:
                 await callback.message.answer(
                     "You haven't created any characters yet",
@@ -295,7 +301,7 @@ async def create_runtime():
                 details = await character_list_text(characters, store)
                 await callback.message.answer(
                     "Your characters\n\n" + details,
-                    reply_markup=character_keyboard(characters),
+                    reply_markup=character_keyboard(characters, uid, owner, "mine", 0, has_next),
                 )
         elif action == "help":
             await callback.message.answer(help_text(), reply_markup=main_menu_keyboard())
