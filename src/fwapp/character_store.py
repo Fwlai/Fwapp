@@ -641,7 +641,7 @@ class CharacterStore:
         return (row[0],row[1]) if row else ("","")
 
     async def update_character_field(self, creator_id: str, character_id: int, field: str, value: str) -> bool:
-        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility", "nsfw"}
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility", "nsfw", "tags"}
         if field not in allowed or (field == "visibility" and value not in {"public", "private"}) or (field == "nsfw" and value.lower() not in {"on", "off", "true", "false", "yes", "no", "1", "0"}):
             return False
         async with self._connect() as db:
@@ -656,6 +656,11 @@ class CharacterStore:
                     "UPDATE characters SET nsfw_enabled=? WHERE id=? AND creator_id=? AND creator_id!='__fwapp_system__'",
                     (value.lower() in {"on", "true", "yes", "1"}, character_id, creator_id),
                 )
+            elif field == "tags":
+                await db.execute("DELETE FROM character_tags WHERE character_id=?", (character_id,))
+                clean = list(dict.fromkeys(t.strip().lstrip("#").lower()[:32] for t in value.split(",") if t.strip().lstrip("#")))[:10]
+                await db.executemany("INSERT OR IGNORE INTO character_tags(character_id,tag) VALUES (?,?)", [(character_id, tag) for tag in clean])
+                cursor = await db.execute("SELECT id FROM characters WHERE id=? AND creator_id=?", (character_id, creator_id))
             elif field == "visibility":
                 if value == "public":
                     cursor = await db.execute(
@@ -807,7 +812,7 @@ class CharacterStore:
 
     async def request_character_edit(self, creator_id: str, character_id: int, field: str, value: str) -> int:
         import json
-        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "nsfw"}
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "nsfw", "tags"}
         if field not in allowed:
             raise ValueError("Unsupported edit field")
         async with self._connect() as db:
@@ -829,6 +834,9 @@ class CharacterStore:
             payload = {key: row[key] for key in ("name", "tagline", "description", "personality", "scenario", "first_message", "nsfw_enabled")}
             if field == "nsfw":
                 payload["nsfw_enabled"] = value.lower() in {"on", "true", "yes", "1"}
+            elif field == "tags":
+                clean = list(dict.fromkeys(t.strip().lstrip("#").lower()[:32] for t in value.split(",") if t.strip().lstrip("#")))[:10]
+                payload["tags"] = clean
             else:
                 payload[field] = value[:4000]
             inserted = await db.execute(
@@ -851,12 +859,20 @@ class CharacterStore:
             character_id = int(row[0])
             if approved:
                 payload = json.loads(row[1])
-                await db.execute(
+                updated = await db.execute(
                     """UPDATE characters SET name=?,tagline=?,description=?,personality=?,
                     scenario=?,first_message=?,nsfw_enabled=? WHERE id=? AND publication_status='approved' AND visibility='public'""",
                     (payload["name"],payload["tagline"],payload["description"],payload["personality"],
                      payload["scenario"],payload["first_message"],payload["nsfw_enabled"],character_id),
                 )
+                if updated.rowcount == 0:
+                    return False, None
+                if "tags" in payload:
+                    await db.execute("DELETE FROM character_tags WHERE character_id=?", (character_id,))
+                    await db.executemany(
+                        "INSERT OR IGNORE INTO character_tags(character_id,tag) VALUES (?,?)",
+                        [(character_id, tag) for tag in payload["tags"]],
+                    )
             await db.execute(
                 "UPDATE character_edit_requests SET status=? WHERE id=? AND status='pending'",
                 ("approved" if approved else "rejected", request_id),
