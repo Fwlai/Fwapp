@@ -328,12 +328,12 @@ async def create_runtime():
         if len(parts) != 3 or parts[1] not in {"discover", "mine", "pending"} or not parts[2].isdigit():
             await callback.answer("Invalid page", show_alert=True)
             return
-        await store.delete_creation_draft(uid)
         kind, offset = parts[1], int(parts[2])
         owner = await is_owner_user(callback.from_user, callback.message.chat.id)
         if kind == "pending" and not owner:
             await callback.answer("Only @felai can review public requests", show_alert=True)
             return
+        await store.delete_creation_draft(uid)
         if kind == "mine":
             characters = await store.mine(uid, limit=21, offset=offset)
         elif kind == "pending":
@@ -397,6 +397,7 @@ async def create_runtime():
         if not owner:
             await callback.answer("Only @felai can review public requests", show_alert=True)
             return
+        await store.delete_creation_draft(uid)
         parts = callback.data.split(":")
         if len(parts) != 3 or parts[1] not in {"approve", "reject"} or not parts[2].isdigit():
             await callback.answer("Invalid review action", show_alert=True)
