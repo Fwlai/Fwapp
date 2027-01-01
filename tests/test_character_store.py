@@ -371,6 +371,13 @@ async def test_approved_public_character_edits_wait_for_owner_review(tmp_path: P
     unchanged = await store.get_character(character_id)
     assert unchanged is not None and unchanged.nsfw_enabled is False
 
+    await store.set_tags(character_id, ["old-tag"])
+    tags_request = await store.request_character_edit("creator", character_id, "tags", "new-tag,another-tag")
+    assert await store.tags(character_id) == ["old-tag"]
+    changed, _ = await store.review_character_edit(tags_request, approved=True)
+    assert changed
+    assert await store.tags(character_id) == ["another-tag", "new-tag"]
+
 
 @pytest.mark.asyncio
 async def test_edit_sessions_are_isolated_and_replaceable(tmp_path: Path) -> None:
