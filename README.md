@@ -26,7 +26,7 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 
 - `/start`, `/help`
 - `/discover [query]` - find public characters
-- `/create` - create a character through a persistent, seven-step guided flow (or pass all seven fields at once)
+- `/create` - create a character through a persistent, eight-step guided flow (or pass all seven fields at once)
 - `/mine` - list your characters, with paginated results and creator-only delete controls
 - `/admin` - review pending public character requests (only @felai)
 - `/chat <id>` - select a character
