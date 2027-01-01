@@ -66,6 +66,7 @@ async def main() -> None:
             try:
                 summary = await provider.complete(summary_input)
                 await store.set_summary(chat_id, summary)
+                await store.trim_history(chat_id, limit)
             except ProviderError:
                 logger.warning("Conversation summarization failed")
         memories = await store.memories(uid, character.id)
