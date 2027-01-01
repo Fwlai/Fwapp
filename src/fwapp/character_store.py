@@ -327,3 +327,15 @@ class CharacterStore:
             cursor = await db.execute("SELECT display_name,bio FROM creator_profiles WHERE user_id=?", (user_id,))
             row = await cursor.fetchone()
         return (row[0],row[1]) if row else ("","")
+
+    async def update_character_field(self, creator_id: str, character_id: int, field: str, value: str) -> bool:
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility"}
+        if field not in allowed or (field == "visibility" and value not in {"public", "private"}):
+            return False
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                f"UPDATE characters SET {field}=? WHERE id=? AND creator_id=?",
+                (value[:4000], character_id, creator_id),
+            )
+            await db.commit()
+        return cursor.rowcount > 0
