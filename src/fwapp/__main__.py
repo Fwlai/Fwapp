@@ -279,6 +279,14 @@ async def main() -> None:
                 await message.answer(answer)
                 return
 
+            if command == "/editchar":
+                parts = argument.split("|", 2)
+                if len(parts) != 3 or not parts[0].strip().isdigit():
+                    await message.answer("فرمت: /editchar شناسه | فیلد | مقدار")
+                    return
+                changed = await store.update_character_field(uid, int(parts[0].strip()), parts[1].strip(), parts[2].strip())
+                await message.answer("شخصیت ویرایش شد." if changed else "فیلد نامعتبر است یا شخصیت متعلق به تو نیست.")
+                return
             if command == "/tags":
                 parts = argument.split(maxsplit=1)
                 if len(parts) != 2 or not parts[0].isdigit():
