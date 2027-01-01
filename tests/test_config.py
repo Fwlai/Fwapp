@@ -1,33 +1,35 @@
-from fwapp.config import OPENROUTER_BASE_URL, OPENROUTER_DEFAULT_MODEL, load_settings
+from fwapp.config import GROQ_BASE_URL, GROQ_DEFAULT_MODELS, load_settings
 
 
-def test_openrouter_defaults_and_api_key_precedence(monkeypatch, tmp_path):
+def test_groq_defaults_and_ai_api_key(monkeypatch, tmp_path):
     monkeypatch.setenv("SOROUSH_BOT_TOKEN", "test-soroush-token")
-    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-key")
-    monkeypatch.setenv("AI_API_KEY", "legacy-key")
+    monkeypatch.setenv("AI_API_KEY", "groq-key")
     monkeypatch.delenv("AI_BASE_URL", raising=False)
-    monkeypatch.delenv("AI_MODEL", raising=False)
+    monkeypatch.delenv("AI_MODELS", raising=False)
+    monkeypatch.delenv("DEFAULT_AI_MODEL", raising=False)
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "fwapp.sqlite3"))
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
     settings = load_settings()
 
-    assert settings.ai_api_key == "openrouter-key"
-    assert settings.ai_base_url == OPENROUTER_BASE_URL
-    assert settings.ai_model == OPENROUTER_DEFAULT_MODEL
+    assert settings.ai_api_key == "groq-key"
+    assert settings.ai_base_url == GROQ_BASE_URL
+    assert settings.ai_model == GROQ_DEFAULT_MODELS[0]
+    assert settings.ai_models == GROQ_DEFAULT_MODELS
 
 
-def test_legacy_ai_api_key_is_still_supported(monkeypatch, tmp_path):
+def test_groq_environment_overrides(monkeypatch, tmp_path):
     monkeypatch.setenv("SOROUSH_BOT_TOKEN", "test-soroush-token")
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setenv("AI_API_KEY", "legacy-key")
+    monkeypatch.setenv("AI_API_KEY", "groq-key")
     monkeypatch.setenv("AI_BASE_URL", "https://custom.example/v1/")
-    monkeypatch.setenv("AI_MODEL", "custom-model")
+    monkeypatch.setenv("AI_MODELS", "model-a, model-b")
+    monkeypatch.setenv("DEFAULT_AI_MODEL", "model-b")
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "fwapp.sqlite3"))
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
     settings = load_settings()
 
-    assert settings.ai_api_key == "legacy-key"
+    assert settings.ai_api_key == "groq-key"
     assert settings.ai_base_url == "https://custom.example/v1"
-    assert settings.ai_model == "custom-model"
+    assert settings.ai_model == "model-b"
+    assert settings.ai_models == ("model-a", "model-b")
