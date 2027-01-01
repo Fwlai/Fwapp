@@ -865,8 +865,17 @@ async def create_runtime():
         edit_session = await store.get_edit_session(uid)
         if edit_session and text and not text.startswith("/"):
             character_id, field = edit_session
-            character = await store.get_character(character_id)
             await store.clear_edit_session(uid)
+            if field.startswith("user:"):
+                action = field.split(":", 1)[1]
+                if action == "persona":
+                    await store.set_persona(uid, text[:2000])
+                    await message.answer("Your persona has been saved", reply_markup=tools_keyboard())
+                elif action == "remember":
+                    await store.add_memory(uid, character_id, text[:2000])
+                    await message.answer("Memory saved for this character", reply_markup=tools_keyboard())
+                return
+            character = await store.get_character(character_id)
             if not character or character.creator_id != uid:
                 await message.answer("This edit session is no longer available", reply_markup=main_menu_keyboard())
                 return
