@@ -72,6 +72,7 @@ class CharacterStore:
                 await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS publication_status TEXT NOT NULL DEFAULT 'approved'")
                 await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS nsfw_enabled BOOLEAN NOT NULL DEFAULT FALSE")
                 await db.execute("ALTER TABLE character_creation_drafts ADD COLUMN IF NOT EXISTS session_token TEXT NOT NULL DEFAULT ''")
+                await db.execute("CREATE TABLE IF NOT EXISTS user_mature_access (user_id TEXT PRIMARY KEY, confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now())")
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as db:
@@ -144,6 +145,10 @@ class CharacterStore:
                     user_id TEXT PRIMARY KEY,
                     consent INTEGER NOT NULL CHECK(consent IN (0, 1)),
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS user_mature_access (
+                    user_id TEXT PRIMARY KEY,
+                    confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS fwapp_settings (
                     key TEXT PRIMARY KEY,
@@ -738,6 +743,19 @@ class CharacterStore:
                 ON CONFLICT(user_id) DO UPDATE
                 SET consent=excluded.consent, updated_at=CURRENT_TIMESTAMP""",
                 (user_id, int(consent)),
+            )
+            await db.commit()
+
+    async def has_mature_access(self, user_id: str) -> bool:
+        async with self._connect() as db:
+            cursor = await db.execute("SELECT user_id FROM user_mature_access WHERE user_id=?", (user_id,))
+            return bool(await cursor.fetchone())
+
+    async def confirm_mature_access(self, user_id: str) -> None:
+        async with self._connect() as db:
+            await db.execute(
+                "INSERT INTO user_mature_access(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
+                (user_id,),
             )
             await db.commit()
 
