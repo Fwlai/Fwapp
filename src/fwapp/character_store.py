@@ -31,7 +31,7 @@ class _PostgresConnection:
         values = tuple(parameters or ())
         if query.lstrip().upper().startswith('SELECT'):
             return _PostgresCursor(self.connection, query, values)
-        if query.lstrip().upper().startswith('INSERT INTO CHARACTERS'):
+        if query.lstrip().upper().startswith(('INSERT INTO CHARACTERS', 'INSERT INTO CHARACTER_EDIT_REQUESTS')):
             cursor = _PostgresCursor(self.connection, query + ' RETURNING id', values)
             row = await cursor.fetchone()
             cursor.lastrowid = row['id'] if row else None
