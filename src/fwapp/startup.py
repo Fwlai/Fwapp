@@ -6,12 +6,15 @@ from typing import Any, Callable
 logger = logging.getLogger(__name__)
 
 
-def _chat_id_from_update(update: Any) -> int | str | None:
+def _message_from_update(update: Any) -> Any | None:
     event = getattr(update, "event", None)
     if event is None:
         return None
+    return event if getattr(event, "chat", None) is not None else getattr(event, "message", None)
 
-    message = event if getattr(event, "chat", None) is not None else getattr(event, "message", None)
+
+def _chat_id_from_update(update: Any) -> int | str | None:
+    message = _message_from_update(update)
     chat = getattr(message, "chat", None) if message is not None else None
     chat_id = getattr(chat, "id", None) if chat is not None else None
     if chat_id is None and message is not None:
@@ -20,23 +23,30 @@ def _chat_id_from_update(update: Any) -> int | str | None:
 
 
 class WakeGate:
-    """Drops webhook updates received during cold start and welcomes each chat once."""
+    """Drops pre-start and cold-start webhook updates, welcoming each chat once."""
 
     def __init__(
         self,
         welcome_text: str,
         grace_seconds: float = 30,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.welcome_text = welcome_text
         self._clock = clock
         self._ready_at = clock() + max(0, grace_seconds)
+        self._started_at = int(wall_clock())
         self._welcomed_chats: set[int | str] = set()
         self._lock = asyncio.Lock()
 
     async def discard_if_waking(self, update: Any, bot: Any) -> bool:
+        message = _message_from_update(update)
+        message_date = getattr(message, "date", None) if message is not None else None
+        arrived_before_start = (
+            isinstance(message_date, (int, float)) and message_date < self._started_at
+        )
         received_during_warmup = self._clock() < self._ready_at
-        if not received_during_warmup:
+        if not arrived_before_start and not received_during_warmup:
             return False
 
         chat_id = _chat_id_from_update(update)
