@@ -576,10 +576,22 @@ class CharacterStore:
         if field not in allowed or (field == "visibility" and value not in {"public", "private"}):
             return False
         async with self._connect() as db:
-            cursor = await db.execute(
-                f"UPDATE characters SET {field}=? WHERE id=? AND creator_id=?",
-                (value[:4000], character_id, creator_id),
-            )
+            if field == "visibility":
+                if value == "public":
+                    cursor = await db.execute(
+                        "UPDATE characters SET visibility='private', publication_status='pending' WHERE id=? AND creator_id=?",
+                        (character_id, creator_id),
+                    )
+                else:
+                    cursor = await db.execute(
+                        "UPDATE characters SET visibility='private', publication_status='approved' WHERE id=? AND creator_id=?",
+                        (character_id, creator_id),
+                    )
+            else:
+                cursor = await db.execute(
+                    f"UPDATE characters SET {field}=? WHERE id=? AND creator_id=?",
+                    (value[:4000], character_id, creator_id),
+                )
             await db.commit()
         return cursor.rowcount > 0
 
