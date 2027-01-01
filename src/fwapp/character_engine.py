@@ -19,6 +19,7 @@ def build_character_prompt(
     user_persona: str,
     memories: list[str],
     recent_history: list[dict[str, str]],
+    chat_summary: str = "",
 ) -> list[dict[str, str]]:
     memory_block = "\n".join(f"- {item}" for item in memories) or "- No saved memories."
     persona_block = user_persona.strip() or "The user has not set a persona."
@@ -36,6 +37,9 @@ USER PERSONA
 
 LONG-TERM MEMORY FOR THIS CHARACTER CHAT
 {memory_block}
+
+SUMMARY OF EARLIER EVENTS IN THIS CHAT
+{chat_summary or "No earlier summary."}
 
 ROLEPLAY RULES
 - Speak and act as {character.name}, not as a generic AI assistant.
