@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "fwapp"
 version = "0.1.0"
-description = "Persian-first AI assistant bot for Soroush Plus"
+description = "Multilingual AI character chat and roleplay bot for Soroush Plus"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
