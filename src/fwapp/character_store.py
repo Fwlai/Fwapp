@@ -243,7 +243,7 @@ class CharacterStore:
                     """SELECT c.* FROM characters c
                     JOIN character_tags t ON t.character_id=c.id
                     WHERE c.visibility='public' AND t.tag=?
-                    ORDER BY c.id DESC LIMIT ?""",
+                    ORDER BY c.id DESC LIMIT ? OFFSET ?""",
                     (tag, limit, offset),
                 )
             elif clean_query:
