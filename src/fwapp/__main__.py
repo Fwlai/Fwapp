@@ -599,13 +599,11 @@ async def create_runtime():
             return
 
         if command == "/usage":
-            allowed, count = await store.consume_daily_message(uid, limit=DAILY_MESSAGE_LIMIT)
-            if allowed:
-                await message.answer(
-                    f"You've used {count} of {DAILY_MESSAGE_LIMIT} messages today"
-                )
-            else:
-                await message.answer(f"You've reached your {DAILY_MESSAGE_LIMIT} message daily limit")
+            count = await store.daily_message_count(uid)
+            await message.answer(
+                f"You've used {count} of {DAILY_MESSAGE_LIMIT} messages today"
+                if not owner else "Your account has unlimited messages"
+            )
             return
 
         draft = await store.get_creation_draft(uid)
