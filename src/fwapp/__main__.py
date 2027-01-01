@@ -10,6 +10,7 @@ from fwapp.character_engine import build_character_prompt
 from fwapp.character_store import CharacterStore
 from fwapp.config import load_settings
 from fwapp.providers.openai_compatible import OpenAICompatibleProvider, ProviderError
+from fwapp.startup import discard_startup_updates
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("fwapp")
@@ -417,8 +418,10 @@ async def main() -> None:
         await store.add_chat_message(chat_id, "assistant", answer)
         await message.answer(answer)
 
-    logger.info("Starting Fwapp character chat bot")
-    await dispatcher.start_polling(bot, drop_pending_updates=True)
+    logger.info("Discarding messages received while Fwapp was asleep")
+    next_offset = await discard_startup_updates(bot, WELCOME)
+    logger.info("Starting Fwapp polling after startup drain")
+    await dispatcher.start_polling(bot, offset=next_offset, drop_pending_updates=False)
 
 
 if __name__ == "__main__":
