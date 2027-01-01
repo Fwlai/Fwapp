@@ -534,6 +534,18 @@ class CharacterStore:
             row = await cursor.fetchone()
             return False, int(row[0]) if row else limit
 
+    async def daily_message_count(self, user_id: str, usage_date: str | None = None) -> int:
+        from datetime import datetime, timezone
+
+        day = usage_date or datetime.now(timezone.utc).date().isoformat()
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT message_count FROM daily_usage WHERE user_id=? AND usage_date=?",
+                (user_id, day),
+            )
+            row = await cursor.fetchone()
+        return int(row[0]) if row else 0
+
     async def get_forwarding_consent(self, user_id: str) -> bool | None:
         async with self._connect() as db:
             cursor = await db.execute(
