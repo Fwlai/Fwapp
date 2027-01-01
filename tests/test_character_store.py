@@ -58,3 +58,45 @@ async def test_persona_and_character_prompt(tmp_path: Path) -> None:
     assert "A mechanic named Alex" in prompt[0]["content"]
     assert "silver key" in prompt[0]["content"]
     assert prompt[-1]["content"] == "I open the hatch."
+
+@pytest.mark.asyncio
+async def test_chat_edit_regenerate_reset_and_summary(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "public",
+    )
+    chat_id = await store.get_chat_id("user-a", character_id)
+    await store.add_chat_message(chat_id, "user", "First version")
+    await store.add_chat_message(chat_id, "assistant", "First answer")
+    assert await store.replace_last_user_message(chat_id, "Edited version")
+    assert await store.history(chat_id) == [{"role": "user", "content": "Edited version"}]
+
+    await store.add_chat_message(chat_id, "assistant", "New answer")
+    assert await store.remove_last_assistant_message(chat_id)
+    assert await store.history(chat_id) == [{"role": "user", "content": "Edited version"}]
+
+    await store.set_summary(chat_id, "They met at the station.")
+    assert await store.get_summary(chat_id) == "They met at the station."
+    await store.reset_chat(chat_id)
+    assert await store.history(chat_id) == []
+    assert await store.get_summary(chat_id) == ""
+
+
+@pytest.mark.asyncio
+async def test_tags_likes_reports_and_creator_profiles(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "public",
+    )
+    await store.set_tags(character_id, ["Sci-Fi", "space", "Sci-Fi"])
+    assert await store.tags(character_id) == ["sci-fi", "space"]
+    assert await store.toggle_like("user-a", character_id) is True
+    assert await store.like_count(character_id) == 1
+    assert await store.toggle_like("user-a", character_id) is False
+    await store.report_character("user-a", character_id, "Test report")
+    await store.set_creator_profile("creator", "MiraMaker", "I write sci-fi.")
+    assert await store.creator_profile("creator") == ("MiraMaker", "I write sci-fi.")
