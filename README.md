@@ -1,6 +1,6 @@
 # Fwapp
 
-Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, inspired by the character discovery and roleplay experience of Chai.
+Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, inspired by the character discovery and roleplay experience of Chai.
 
 ## Implemented
 
@@ -14,7 +14,7 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 - User persona and explicit per-character memories
 - Automatic continuity summaries for long roleplay conversations
 - Edit latest user turn, regenerate latest character response and undo latest turn
-- Character tags, likes, reports and creator profiles
+- Character tags with tag-based discovery, likes, reports and creator profiles\n- English, casual bot interface with inline glass-button menus\n- Five AI chat messages per user per UTC day, with unlimited access for @felai\n- Optional, explicit consent before user messages are forwarded to @felai
 - Supabase PostgreSQL persistence in hosted mode, with SQLite retained for local development
 - Configurable AI endpoint/model
 - Webhook-based wake-up for sleeping Render free web services
@@ -40,7 +40,7 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 - `/regenerate` - regenerate the latest character reply
 - `/undo` - remove the latest user turn and reply
 - `/reset` - clear the active chat history and its continuity summary
-- `/delete <id>` - delete a character you created
+- `/delete <id>` - delete a character you created\n- `/privacy` - change consent for message forwarding\n- `/usage` - check today's AI chat message count
 - `/cancel` - cancel an in-progress guided character creation
 
 Guided creation asks for each field in order and saves progress between messages, so the flow can survive a bot restart. You can cancel it with `/cancel`. For faster creation, the one-message format is still supported and uses seven pipe-separated fields:
@@ -92,8 +92,8 @@ This is a substantial bot-side foundation, not a feature-identical Chai clone. S
 - Browsing creator profiles and sorting by popularity
 - Message-level media, voice and image generation
 - Admin moderation workflow for reports
-- Rate limits, block lists, data export and account deletion
+- Block lists, data export and account deletion
 - Persistent database storage for Render free instances (their local filesystem is ephemeral)
 - Live end-to-end verification with a real Soroush Plus bot token and OpenRouter API key
 
-Soroush Plus bot UI limits the experience compared with a native app.
+Soroush Plus bot UI limits the experience compared with a native app.\n\nThe daily limit applies to AI roleplay messages only and resets at 00:00 UTC. Commands and character creation do not use the quota. Messages are forwarded to @felai only after each user agrees through the privacy prompt. The owner account should open the bot once so its private chat ID can be registered for reliable delivery.
