@@ -538,6 +538,13 @@ class CharacterStore:
         from datetime import datetime, timezone
 
         day = usage_date or datetime.now(timezone.utc).date().isoformat()
+        if self.database_url:
+            async with self._pool.acquire() as connection:
+                count = await connection.fetchval(
+                    "SELECT message_count FROM daily_usage WHERE user_id=$1 AND usage_date=$2::date",
+                    user_id, day,
+                )
+            return int(count or 0)
         async with self._connect() as db:
             cursor = await db.execute(
                 "SELECT message_count FROM daily_usage WHERE user_id=? AND usage_date=?",
