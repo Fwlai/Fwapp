@@ -1,34 +1,48 @@
 import asyncio
 import logging
 
-from aiosplus import Bot, Dispatcher
+from aiosplus import Bot, Dispatcher, F
 from aiosplus.filters import CommandStart
-from aiosplus.types import Message
+from aiosplus.types import CallbackQuery, Message
+from aiosplus.utils import InlineKeyboardBuilder
 
+from fwapp.character_engine import build_character_prompt
+from fwapp.character_store import CharacterStore
 from fwapp.config import load_settings
-from fwapp.database import Database
 from fwapp.providers.openai_compatible import OpenAICompatibleProvider, ProviderError
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("fwapp")
 
-SYSTEM_PROMPT = (
-    "You are Fwapp, a helpful AI assistant. Reply in the language used by the user. "
-    "You understand Persian and English. Be clear, respectful, and honest. "
-    "Do not claim to remember something unless it is present in the supplied memory."
+WELCOME = (
+    "به Fwapp خوش اومدی. اینجا می‌تونی با شخصیت‌های هوش مصنوعی گفتگو و نقش‌آفرینی کنی.\n\n"
+    "برای دیدن شخصیت‌ها: /discover\n"
+    "برای ساخت شخصیت خودت: /create\n"
+    "برای راهنما: /help"
 )
 
 
-def get_user_id(message: Message) -> str | None:
+def user_id_of(message: Message) -> str | None:
     user = getattr(message, "from_user", None)
-    user_id = getattr(user, "id", None) if user else None
-    return str(user_id) if user_id is not None else None
+    value = getattr(user, "id", None) if user else None
+    return str(value) if value is not None else None
+
+
+def character_keyboard(characters):
+    builder = InlineKeyboardBuilder()
+    for character in characters:
+        builder.button(
+            text=f"{character.name} · {character.tagline[:35]}",
+            callback_data=f"pick:{character.id}",
+        )
+    builder.adjust(1)
+    return builder.as_markup()
 
 
 async def main() -> None:
     settings = load_settings()
-    database = Database(settings.database_path)
-    await database.initialize()
+    store = CharacterStore(settings.database_path)
+    await store.initialize()
 
     provider = OpenAICompatibleProvider(
         base_url=settings.ai_base_url,
@@ -36,86 +50,210 @@ async def main() -> None:
         model=settings.ai_model,
         timeout=settings.ai_timeout_seconds,
     )
-
     bot = Bot(token=settings.soroush_bot_token)
     dispatcher = Dispatcher()
 
+    async def activate_character(user_id: str, character_id: int, reply) -> None:
+        character = await store.get_character(character_id)
+        if not character:
+            await reply("این شخصیت پیدا نشد.")
+            return
+        if character.visibility == "private" and character.creator_id != user_id:
+            await reply("این شخصیت خصوصی است و فقط سازنده‌اش می‌تواند از آن استفاده کند.")
+            return
+        await store.set_active_character(user_id, character_id)
+        chat_id = await store.get_chat_id(user_id, character_id)
+        history = await store.history(chat_id, 1)
+        if not history and character.first_message:
+            await store.add_chat_message(chat_id, "assistant", character.first_message)
+            await reply(f"**{character.name}**\n\n{character.first_message}")
+        else:
+            await reply(f"شخصیت **{character.name}** انتخاب شد. ادامه‌ی گفت‌وگو رو بفرست.")
+
     @dispatcher.message(CommandStart())
     async def start_handler(message: Message) -> None:
-        await message.answer(
-            "سلام! من Fwapp هستم، دستیار هوش مصنوعی شما.\n"
-            "برای راهنما /help را بفرست."
-        )
+        await message.answer(WELCOME)
+
+    @dispatcher.callback_query(F.data.startswith("pick:"))
+    async def pick_character(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid:
+            await callback.answer("شناسه کاربر دریافت نشد.", show_alert=True)
+            return
+        try:
+            character_id = int(callback.data.split(":", 1)[1])
+        except (ValueError, AttributeError):
+            await callback.answer("شناسه شخصیت نامعتبر است.", show_alert=True)
+            return
+        character = await store.get_character(character_id)
+        if not character or (character.visibility == "private" and character.creator_id != uid):
+            await callback.answer("شخصیت در دسترس نیست.", show_alert=True)
+            return
+        await store.set_active_character(uid, character_id)
+        chat_id = await store.get_chat_id(uid, character_id)
+        history = await store.history(chat_id, 1)
+        await callback.answer("شخصیت انتخاب شد.")
+        if callback.message:
+            if not history and character.first_message:
+                await store.add_chat_message(chat_id, "assistant", character.first_message)
+                await callback.message.answer(f"{character.name}\n\n{character.first_message}")
+            else:
+                await callback.message.answer(
+                    f"شخصیت {character.name} انتخاب شد. می‌تونی ادامه بدی."
+                )
 
     @dispatcher.message()
     async def message_handler(message: Message) -> None:
         text = (getattr(message, "text", None) or "").strip()
-        user_id = get_user_id(message)
-        if not text or not user_id:
+        uid = user_id_of(message)
+        if not text or not uid:
             return
 
         if text.startswith("/"):
             command, _, argument = text.partition(" ")
-            command = command.lower()
-            argument = argument.strip()
+            command, argument = command.lower(), argument.strip()
 
             if command == "/help":
                 await message.answer(
-                    "دستورات Fwapp:\n"
-                    "/start شروع\n"
-                    "/help راهنما\n"
-                    "/reset پاک‌کردن تاریخچه گفتگو\n"
-                    "/memory نمایش حافظه بلندمدت\n"
-                    "/remember متن برای ذخیره در حافظه\n"
-                    "/forget پاک‌کردن حافظه بلندمدت"
+                    "راهنمای Fwapp\n"
+                    "/discover [عبارت] جست‌وجوی شخصیت‌های عمومی\n"
+                    "/create ساخت شخصیت با قالب زیر\n"
+                    "/mine شخصیت‌های ساخته‌شده توسط من\n"
+                    "/chat شناسه انتخاب شخصیت\n"
+                    "/persona متن معرفی خودت برای نقش‌آفرینی\n"
+                    "/remember متن ذخیره خاطره برای شخصیت فعال\n"
+                    "/memory نمایش خاطرات شخصیت فعال\n"
+                    "/reset پاک‌کردن تاریخچه چت شخصیت فعال\n"
+                    "/delete شناسه حذف شخصیت خودت\n\n"
+                    "قالب ساخت شخصیت، هفت بخش جداشده با | :\n"
+                    "نام | معرفی کوتاه | بک‌استوری | شخصیت و لحن | موقعیت فعلی | پیام اول | public یا private"
                 )
                 return
-            if command == "/reset":
-                await database.reset_history(user_id)
-                await message.answer("تاریخچه گفت‌وگو پاک شد.")
-                return
-            if command == "/remember":
-                if not argument:
-                    await message.answer("بعد از دستور، چیزی را که باید به خاطر بسپارم بنویس.")
-                    return
-                await database.add_memory(user_id, argument)
-                await message.answer("این مورد در حافظه مخصوص حساب شما ذخیره شد.")
-                return
-            if command == "/memory":
-                memories = await database.get_memories(user_id)
-                if not memories:
-                    await message.answer("هنوز چیزی در حافظه بلندمدت ذخیره نشده.")
+
+            if command == "/discover":
+                characters = await store.discover(argument)
+                if not characters:
+                    await message.answer("شخصیت عمومی‌ای پیدا نشد. می‌تونی اولین شخصیت رو بسازی: /create")
                 else:
-                    await message.answer("حافظه شما:\n" + "\n".join(
-                        f"{index}. {item}" for index, item in enumerate(memories, 1)
-                    ))
-                return
-            if command == "/forget":
-                await database.clear_memories(user_id)
-                await message.answer("حافظه بلندمدت شما پاک شد.")
+                    await message.answer(
+                        "شخصیت‌های پیدا‌شده رو انتخاب کن:",
+                        reply_markup=character_keyboard(characters),
+                    )
                 return
 
-        await database.add_message(user_id, "user", text)
-        history = await database.get_history(user_id, settings.max_history_messages)
-        memories = await database.get_memories(user_id)
-        memory_context = ""
-        if memories:
-            memory_context = "\n\nUser-approved memories:\n" + "\n".join(
-                f"- {item}" for item in memories
-            )
+            if command == "/create":
+                parts = [part.strip() for part in argument.split("|")]
+                if len(parts) != 7 or not all(parts[:6]):
+                    await message.answer(
+                        "برای ساخت شخصیت، هفت بخش را با | جدا کن:\n"
+                        "نام | معرفی کوتاه | بک‌استوری | شخصیت و لحن | موقعیت فعلی | پیام اول | public یا private\n\n"
+                        "نمونه:\n"
+                        "Mira | فضانورد تنها | در ایستگاه مداری بزرگ شده | سرد اما کنجکاو | ایستگاه در حال خاموشی است | صدای قدمی از پشت در می‌آید... | private"
+                    )
+                    return
+                visibility = parts[6].lower()
+                if visibility not in {"public", "private"}:
+                    await message.answer("بخش آخر باید public یا private باشد.")
+                    return
+                character_id = await store.create_character(
+                    creator_id=uid, name=parts[0], tagline=parts[1],
+                    description=parts[2], personality=parts[3],
+                    scenario=parts[4], first_message=parts[5], visibility=visibility,
+                )
+                await store.set_active_character(uid, character_id)
+                chat_id = await store.get_chat_id(uid, character_id)
+                await store.add_chat_message(chat_id, "assistant", parts[5])
+                await message.answer(
+                    f"شخصیت «{parts[0]}» ساخته شد و انتخاب شد.\nشناسه: {character_id}\n"
+                    f"وضعیت: {visibility}\n\n{parts[5]}"
+                )
+                return
 
-        prompt = [{"role": "system", "content": SYSTEM_PROMPT + memory_context}, *history]
+            if command == "/mine":
+                characters = await store.mine(uid)
+                if not characters:
+                    await message.answer("هنوز شخصیتی نساختی. با /create شروع کن.")
+                else:
+                    lines = [
+                        f"{c.id} · {c.name} ({c.visibility})" for c in characters
+                    ]
+                    await message.answer("شخصیت‌های تو:\n" + "\n".join(lines))
+                return
+
+            if command == "/chat":
+                if not argument.isdigit():
+                    await message.answer("شناسه شخصیت را بعد از دستور بنویس. مثال: /chat 12")
+                    return
+                await activate_character(uid, int(argument), message.answer)
+                return
+
+            if command == "/persona":
+                if not argument:
+                    current = await store.get_persona(uid)
+                    await message.answer("پرسونای فعلی تو:\n" + (current or "تنظیم نشده"))
+                else:
+                    await store.set_persona(uid, argument[:2000])
+                    await message.answer("پرسونای تو ذخیره شد و در نقش‌آفرینی‌ها استفاده می‌شود.")
+                return
+
+            active_id = await store.get_active_character(uid)
+            if command in {"/remember", "/memory", "/reset"}:
+                if not active_id:
+                    await message.answer("اول یک شخصیت انتخاب کن: /discover")
+                    return
+                chat_id = await store.get_chat_id(uid, active_id)
+                if command == "/remember":
+                    if not argument:
+                        await message.answer("بعد از دستور، خاطره‌ای که باید حفظ شود را بنویس.")
+                    else:
+                        await store.add_memory(uid, active_id, argument)
+                        await message.answer("این خاطره برای همین شخصیت و همین حساب ذخیره شد.")
+                    return
+                if command == "/memory":
+                    memories = await store.memories(uid, active_id)
+                    await message.answer(
+                        "خاطرات ذخیره‌شده:\n" + ("\n".join(f"• {m}" for m in memories) if memories else "خاطره‌ای ثبت نشده.")
+                    )
+                    return
+                await store.reset_chat(chat_id)
+                await message.answer("تاریخچه این گفت‌وگو پاک شد. حافظه‌های ذخیره‌شده باقی ماندند.")
+                return
+
+            if command == "/delete":
+                if not argument.isdigit():
+                    await message.answer("شناسه شخصیت خودت را وارد کن: /delete 12")
+                    return
+                deleted = await store.delete_character(uid, int(argument))
+                await message.answer("شخصیت حذف شد." if deleted else "شخصیت پیدا نشد یا متعلق به تو نیست.")
+                return
+
+        active_id = await store.get_active_character(uid)
+        if not active_id:
+            await message.answer("برای شروع، یک شخصیت انتخاب کن: /discover یا شخصیت خودت را با /create بساز.")
+            return
+
+        character = await store.get_character(active_id)
+        if not character:
+            await message.answer("شخصیت فعال دیگر وجود ندارد. دوباره /discover را بزن.")
+            return
+        chat_id = await store.get_chat_id(uid, active_id)
+        await store.add_chat_message(chat_id, "user", text)
+        history = await store.history(chat_id, settings.max_history_messages)
+        memories = await store.memories(uid, active_id)
+        persona = await store.get_persona(uid)
+        prompt = build_character_prompt(character, persona, memories, history)
+
         try:
             answer = await provider.complete(prompt)
         except ProviderError:
-            logger.exception("AI provider failed")
-            await message.answer("فعلاً ارتباط با سرویس هوش مصنوعی برقرار نشد. کمی بعد دوباره تلاش کن.")
+            logger.exception("AI provider request failed")
+            await message.answer("فعلاً سرویس هوش مصنوعی پاسخ نمی‌دهد. پیام تو ذخیره شده؛ کمی بعد دوباره تلاش کن.")
             return
 
-        await database.add_message(user_id, "assistant", answer)
+        await store.add_chat_message(chat_id, "assistant", answer)
         await message.answer(answer)
 
-    logger.info("Starting Fwapp polling")
+    logger.info("Starting Fwapp character chat bot")
     await dispatcher.start_polling(bot, drop_pending_updates=True)
 
 
