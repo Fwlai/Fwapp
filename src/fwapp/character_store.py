@@ -811,6 +811,7 @@ class CharacterStore:
         if field not in allowed:
             raise ValueError("Unsupported edit field")
         async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
             cursor = await db.execute(
                 "SELECT * FROM characters WHERE id=? AND creator_id=? AND visibility='public' AND publication_status='approved'",
                 (character_id, creator_id),
