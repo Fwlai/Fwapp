@@ -99,6 +99,7 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
 def tools_keyboard():
     builder = InlineKeyboardBuilder()
     builder.button(text="Undo last turn", callback_data="tool:undo")
+    builder.button(text="Edit last message", callback_data="tool:edit")
     builder.button(text="Regenerate reply", callback_data="tool:regenerate")
     builder.button(text="Saved memories", callback_data="tool:memory")
     builder.button(text="Save a memory", callback_data="tool:remember")
@@ -525,13 +526,14 @@ async def create_runtime():
                 reply_markup=tools_keyboard(),
             )
             return
-        if action in {"remember", "persona", "profile"}:
+        if action in {"remember", "persona", "profile", "edit"}:
             await store.set_edit_session(uid, active_id, f"user:{action}")
             await callback.answer()
             prompts = {
                 "remember": "Send the memory you want to save.",
                 "persona": "Send your persona text.",
                 "profile": "Send your creator profile as Display name | About you.",
+                "edit": "Send the replacement text for your last message.",
             }
             await callback.message.answer(prompts[action])
             return
@@ -964,6 +966,23 @@ async def create_runtime():
                     else:
                         await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
                         await message.answer("Creator profile saved", reply_markup=tools_keyboard())
+                elif action == "edit":
+                    chat_id = await store.get_chat_id(uid, character_id)
+                    changed = await store.replace_last_user_message(chat_id, text)
+                    if not changed:
+                        await message.answer("There is no previous user message to edit.", reply_markup=tools_keyboard())
+                        return
+                    character = await store.get_character(character_id)
+                    if not character:
+                        await message.answer("Character unavailable.", reply_markup=main_menu_keyboard())
+                        return
+                    try:
+                        answer = await generate_reply(uid, character, chat_id)
+                    except ProviderError:
+                        await message.answer("The AI is having trouble right now. Try again in a bit.", reply_markup=tools_keyboard())
+                        return
+                    await store.add_chat_message(chat_id, "assistant", answer)
+                    await message.answer(answer, reply_markup=tools_keyboard())
                 return
             if field == "report":
                 await store.report_character(uid, character_id, text)
