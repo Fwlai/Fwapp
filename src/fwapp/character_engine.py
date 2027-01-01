@@ -12,6 +12,7 @@ class Character:
     scenario: str
     first_message: str
     visibility: str
+    publication_status: str = "approved"
 
 
 def build_character_prompt(
