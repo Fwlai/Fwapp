@@ -87,6 +87,14 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
     return builder.as_markup()
 
 
+def adult_access_keyboard(character_id: int):
+    builder = InlineKeyboardBuilder()
+    builder.button(text="I'm 18 or older", callback_data=f"adult:confirm:{character_id}")
+    builder.button(text="Cancel", callback_data="adult:cancel")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
 def moderation_keyboard(character_id: int):
     builder = InlineKeyboardBuilder()
     builder.button(text="Approve public", callback_data=f"review:approve:{character_id}")
@@ -472,6 +480,43 @@ async def create_runtime():
             return
         await callback.answer("This creation button has expired", show_alert=True)
 
+    @dispatcher.callback_query(F.data.startswith("adult:"))
+    async def adult_access_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        parts = callback.data.split(":")
+        if parts[1:] == ["cancel"]:
+            await callback.answer("Cancelled")
+            return
+        if len(parts) != 3 or parts[1] != "confirm" or not parts[2].isdigit():
+            await callback.answer("Invalid confirmation", show_alert=True)
+            return
+        character = await store.get_character(int(parts[2]))
+        if not character or not character.nsfw_enabled or (
+            character.visibility == "private" and character.creator_id != uid
+        ):
+            await callback.answer("This character is no longer available", show_alert=True)
+            return
+        await store.confirm_mature_access(uid)
+        await store.delete_creation_draft(uid)
+        await store.set_active_character(uid, character.id)
+        chat_id = await store.get_chat_id(uid, character.id)
+        history = await store.history(chat_id, 1)
+        await callback.answer("18+ access confirmed")
+        if not history and character.first_message:
+            await store.add_chat_message(chat_id, "assistant", character.first_message)
+            await callback.message.answer(
+                f"{character.name}\n\n{character.first_message}",
+                reply_markup=main_menu_keyboard(),
+            )
+        else:
+            await callback.message.answer(
+                f"{character.name} is selected",
+                reply_markup=main_menu_keyboard(),
+            )
+
     @dispatcher.callback_query(F.data.startswith("pick:"))
     async def pick_character(callback: CallbackQuery) -> None:
         uid = str(callback.from_user.id) if callback.from_user else None
@@ -488,6 +533,13 @@ async def create_runtime():
             character.visibility == "private" and character.creator_id != uid
         ):
             await callback.answer("That character isn't available", show_alert=True)
+            return
+        if character.nsfw_enabled and not await store.has_mature_access(uid):
+            await callback.answer()
+            await callback.message.answer(
+                "This character is for adults only. Confirm that you are 18 or older to continue.",
+                reply_markup=adult_access_keyboard(character_id),
+            )
             return
         await store.delete_creation_draft(uid)
         await store.set_active_character(uid, character_id)
@@ -644,6 +696,12 @@ async def create_runtime():
                 character.visibility == "private" and character.creator_id != uid
             ):
                 await message.answer("That character isn't available")
+                return
+            if character.nsfw_enabled and not await store.has_mature_access(uid):
+                await message.answer(
+                    "This character is for adults only. Confirm that you are 18 or older to continue.",
+                    reply_markup=adult_access_keyboard(character.id),
+                )
                 return
             await store.set_active_character(uid, character.id)
             chat_id = await store.get_chat_id(uid, character.id)
