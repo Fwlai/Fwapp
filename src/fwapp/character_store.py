@@ -158,6 +158,11 @@ class CharacterStore:
     async def reset_chat(self, chat_id: int) -> None:
         async with aiosqlite.connect(self.path) as db:
             await db.execute("DELETE FROM character_messages WHERE chat_id=?", (chat_id,))
+            await db.execute("""CREATE TABLE IF NOT EXISTS chat_summaries (
+                chat_id INTEGER PRIMARY KEY, summary TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
+            await db.execute("DELETE FROM chat_summaries WHERE chat_id=?", (chat_id,))
             await db.commit()
 
     async def set_active_character(self, user_id: str, character_id: int) -> None:
@@ -339,3 +344,14 @@ class CharacterStore:
             )
             await db.commit()
         return cursor.rowcount > 0
+
+    async def trim_history(self, chat_id: int, keep_last: int) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT id FROM character_messages WHERE chat_id=? ORDER BY id DESC LIMIT 1 OFFSET ?",
+                (chat_id, keep_last),
+            )
+            row = await cursor.fetchone()
+            if row:
+                await db.execute("DELETE FROM character_messages WHERE chat_id=? AND id<=?", (chat_id, row[0]))
+                await db.commit()
