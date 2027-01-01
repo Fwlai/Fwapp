@@ -94,11 +94,15 @@ def delete_confirmation_keyboard(character_id: int):
     return builder.as_markup()
 
 
-def pending_keyboard(characters):
+def pending_keyboard(characters, offset: int = 0, has_next: bool = False):
     builder = InlineKeyboardBuilder()
     for character in characters:
         builder.button(text=f"Approve · {character.name[:24]}", callback_data=f"review:approve:{character.id}")
         builder.button(text=f"Reject · {character.name[:24]}", callback_data=f"review:reject:{character.id}")
+    if offset > 0:
+        builder.button(text="Previous", callback_data=f"page:pending:{max(0, offset - 20)}")
+    if has_next:
+        builder.button(text="Next", callback_data=f"page:pending:{offset + 20}")
     builder.adjust(2)
     return builder.as_markup()
 
@@ -321,14 +325,19 @@ async def create_runtime():
             await callback.answer("Couldn't open that page", show_alert=True)
             return
         parts = callback.data.split(":")
-        if len(parts) != 3 or parts[1] not in {"discover", "mine"} or not parts[2].isdigit():
+        if len(parts) != 3 or parts[1] not in {"discover", "mine", "pending"} or not parts[2].isdigit():
             await callback.answer("Invalid page", show_alert=True)
             return
         await store.delete_creation_draft(uid)
         kind, offset = parts[1], int(parts[2])
         owner = await is_owner_user(callback.from_user, callback.message.chat.id)
+        if kind == "pending" and not owner:
+            await callback.answer("Only @felai can review public requests", show_alert=True)
+            return
         if kind == "mine":
             characters = await store.mine(uid, limit=21, offset=offset)
+        elif kind == "pending":
+            characters = await store.pending_public(limit=21, offset=offset)
         else:
             characters = await store.discover(limit=21, offset=offset)
         has_next = len(characters) > 20
@@ -339,10 +348,12 @@ async def create_runtime():
             return
         details = await character_list_text(characters, store)
         await callback.message.answer(
-            ("Your characters" if kind == "mine" else "Public characters")
+            ("Your characters" if kind == "mine" else "Pending public characters" if kind == "pending" else "Public characters")
             + f" · Page {offset // 20 + 1}\n\n" + details,
-            reply_markup=character_keyboard(
-                characters, uid, owner, kind, offset, has_next
+            reply_markup=(
+                pending_keyboard(characters, offset, has_next)
+                if kind == "pending"
+                else character_keyboard(characters, uid, owner, kind, offset, has_next)
             ),
         )
 
@@ -622,7 +633,7 @@ async def create_runtime():
                 details = await character_list_text(characters, store)
                 await message.answer(
                     "Pending public characters\n\n" + details,
-                    reply_markup=pending_keyboard(characters),
+                    reply_markup=pending_keyboard(characters, 0, has_next),
                 )
             return
 
