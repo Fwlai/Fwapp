@@ -277,11 +277,31 @@ class CharacterStore:
     async def delete_character(self, user_id: str, character_id: int, is_admin: bool = False) -> bool:
         async with self._connect() as db:
             if is_admin:
-                cursor = await db.execute("DELETE FROM characters WHERE id=?", (character_id,))
+                cursor = await db.execute("SELECT id FROM characters WHERE id=?", (character_id,))
             else:
                 cursor = await db.execute(
-                    "DELETE FROM characters WHERE id=? AND creator_id=?", (character_id, user_id)
+                    "SELECT id FROM characters WHERE id=? AND creator_id=?", (character_id, user_id)
                 )
+            if not await cursor.fetchone():
+                return False
+            await db.execute("CREATE TABLE IF NOT EXISTS character_likes (user_id TEXT NOT NULL, character_id INTEGER NOT NULL, PRIMARY KEY(user_id,character_id))")
+            await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            await db.execute("CREATE TABLE IF NOT EXISTS chat_summaries (chat_id INTEGER PRIMARY KEY, summary TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            await db.execute(
+                "DELETE FROM character_messages WHERE chat_id IN (SELECT id FROM character_chats WHERE character_id=?)",
+                (character_id,),
+            )
+            await db.execute(
+                "DELETE FROM chat_summaries WHERE chat_id IN (SELECT id FROM character_chats WHERE character_id=?)",
+                (character_id,),
+            )
+            await db.execute("DELETE FROM character_chats WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_memories WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_tags WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_likes WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_reports WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM active_characters WHERE character_id=?", (character_id,))
+            cursor = await db.execute("DELETE FROM characters WHERE id=?", (character_id,))
             await db.commit()
             return cursor.rowcount > 0
 
