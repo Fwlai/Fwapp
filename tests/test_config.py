@@ -1,0 +1,31 @@
+from fwapp.config import GROQ_BASE_URL, GROQ_DEFAULT_MODEL, load_settings
+
+
+def test_groq_defaults_and_api_key_precedence(monkeypatch, tmp_path):
+    monkeypatch.setenv("SOROUSH_BOT_TOKEN", "test-soroush-token")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-key")
+    monkeypatch.setenv("AI_API_KEY", "legacy-key")
+    monkeypatch.delenv("AI_BASE_URL", raising=False)
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "fwapp.sqlite3"))
+
+    settings = load_settings()
+
+    assert settings.ai_api_key == "groq-key"
+    assert settings.ai_base_url == GROQ_BASE_URL
+    assert settings.ai_model == GROQ_DEFAULT_MODEL
+
+
+def test_legacy_ai_api_key_is_still_supported(monkeypatch, tmp_path):
+    monkeypatch.setenv("SOROUSH_BOT_TOKEN", "test-soroush-token")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("AI_API_KEY", "legacy-key")
+    monkeypatch.setenv("AI_BASE_URL", "https://custom.example/v1/")
+    monkeypatch.setenv("AI_MODEL", "custom-model")
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "fwapp.sqlite3"))
+
+    settings = load_settings()
+
+    assert settings.ai_api_key == "legacy-key"
+    assert settings.ai_base_url == "https://custom.example/v1"
+    assert settings.ai_model == "custom-model"
