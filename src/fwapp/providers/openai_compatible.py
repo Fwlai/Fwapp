@@ -1,0 +1,36 @@
+import httpx
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+class OpenAICompatibleProvider:
+    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 60):
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.timeout = timeout
+
+    async def complete(self, messages: list[dict[str, str]]) -> str:
+        if not self.api_key or not self.model:
+            raise ProviderError("AI provider is not configured. Set AI_API_KEY and AI_MODEL.")
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {"model": self.model, "messages": messages}
+
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                )
+                response.raise_for_status()
+                data = response.json()
+            return data["choices"][0]["message"]["content"].strip()
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ProviderError(f"AI provider request failed: {exc}") from exc
