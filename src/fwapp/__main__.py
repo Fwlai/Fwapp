@@ -49,10 +49,11 @@ def main_menu_keyboard():
     builder.button(text="My characters", callback_data="menu:mine")
     builder.button(text="Chat tools", callback_data="menu:tools")
     builder.button(text="Edit my characters", callback_data="menu:mine")
+    builder.button(text="Creator profile", callback_data="menu:profile")
     builder.button(text="Admin review", callback_data="menu:admin")
     builder.button(text="Help", callback_data="menu:help")
     builder.button(text="Announcements", url="https://splus.ir/Fwapp")
-    builder.adjust(2, 2, 1)
+    builder.adjust(2, 2, 2, 1)
     return builder.as_markup()
 
 
@@ -120,7 +121,7 @@ def edit_fields_keyboard(character_id: int):
         ("Name", "name"), ("Short description", "tagline"),
         ("Backstory", "description"), ("Personality", "personality"),
         ("Scenario", "scenario"), ("Opening message", "first_message"),
-        ("18+ mode", "nsfw"), ("Visibility", "visibility"),
+        ("18+ mode", "nsfw"), ("Visibility", "visibility"), ("Tags", "tags"),
     ]
     for label, field in labels:
         builder.button(text=label, callback_data=f"edit:field:{character_id}:{field}")
@@ -413,6 +414,13 @@ async def create_runtime():
                 )
         elif action == "tools":
             await callback.message.answer("Chat tools", reply_markup=tools_keyboard())
+        elif action == "profile":
+            name, bio = await store.creator_profile(uid)
+            await store.set_edit_session(uid, 0, "user:profile")
+            await callback.message.answer(
+                f"Creator profile\\nCurrent name: {name or 'Not set'}\\nCurrent bio: {bio or 'Not set'}\\n\\nSend: display name | short bio",
+                reply_markup=main_menu_keyboard(),
+            )
         elif action == "admin":
             owner = await is_owner_user(callback.from_user, callback.message.chat.id)
             if not owner:
@@ -570,6 +578,11 @@ async def create_runtime():
             return
         if parts[1] == "field" and len(parts) == 4:
             field = parts[3]
+            if field == "tags":
+                await store.set_edit_session(uid, character_id, "tags")
+                await callback.answer()
+                await callback.message.answer("Send comma-separated tags. Send /cancel to stop.")
+                return
             if field == "nsfw":
                 await callback.answer()
                 await callback.message.answer(
@@ -891,10 +904,21 @@ async def create_runtime():
                 elif action == "remember":
                     await store.add_memory(uid, character_id, text[:2000])
                     await message.answer("Memory saved for this character", reply_markup=tools_keyboard())
+                elif action == "profile":
+                    parts = text.split("|", 1)
+                    if len(parts) != 2:
+                        await message.answer("Send display name | short bio. Or /cancel to stop.", reply_markup=main_menu_keyboard())
+                        return
+                    await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
+                    await message.answer("Creator profile saved.", reply_markup=main_menu_keyboard())
                 return
             character = await store.get_character(character_id)
             if not character or character.creator_id != uid:
                 await message.answer("This edit session is no longer available", reply_markup=main_menu_keyboard())
+                return
+            if field == "tags":
+                await store.set_tags(character_id, text.split(","))
+                await message.answer("Character tags updated.", reply_markup=edit_fields_keyboard(character_id))
                 return
             if character.visibility == "public" and character.publication_status == "approved":
                 try:
