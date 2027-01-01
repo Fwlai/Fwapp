@@ -1,5 +1,7 @@
+import asyncio
 import logging
-from typing import Any
+import time
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -17,30 +19,35 @@ def _chat_id_from_update(update: Any) -> int | str | None:
     return chat_id
 
 
-async def discard_startup_updates(bot: Any, welcome_text: str) -> int | None:
-    """Discard messages received while the service was asleep and welcome each chat once."""
-    offset: int | None = None
-    welcomed_chats: set[int | str] = set()
+class WakeGate:
+    """Drops webhook updates received during cold start and welcomes each chat once."""
 
-    while True:
-        updates = await bot.get_updates(offset=offset, limit=100, timeout=0)
-        if not updates:
-            return offset
+    def __init__(
+        self,
+        welcome_text: str,
+        grace_seconds: float = 30,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.welcome_text = welcome_text
+        self._clock = clock
+        self._ready_at = clock() + max(0, grace_seconds)
+        self._welcomed_chats: set[int | str] = set()
+        self._lock = asyncio.Lock()
 
-        new_chats: set[int | str] = set()
-        for update in updates:
-            update_id = getattr(update, "update_id", None)
-            if update_id is None:
-                raise RuntimeError("Soroush update did not include update_id")
-            offset = int(update_id) + 1
+    async def discard_if_waking(self, update: Any, bot: Any) -> bool:
+        received_during_warmup = self._clock() < self._ready_at
+        if not received_during_warmup:
+            return False
 
-            chat_id = _chat_id_from_update(update)
-            if chat_id is not None and chat_id not in welcomed_chats:
-                welcomed_chats.add(chat_id)
-                new_chats.add(chat_id)
-
-        for chat_id in new_chats:
-            try:
-                await bot.send_message(chat_id=chat_id, text=welcome_text)
-            except Exception:
-                logger.exception("Could not send the startup welcome panel to chat %s", chat_id)
+        chat_id = _chat_id_from_update(update)
+        if chat_id is not None:
+            async with self._lock:
+                if chat_id not in self._welcomed_chats:
+                    self._welcomed_chats.add(chat_id)
+                    try:
+                        await bot.send_message(chat_id=chat_id, text=self.welcome_text)
+                    except Exception:
+                        logger.exception(
+                            "Could not send the wake welcome panel to chat %s", chat_id
+                        )
+        return True
