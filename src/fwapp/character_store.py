@@ -70,6 +70,7 @@ class CharacterStore:
                 cursor = await db.execute('SELECT COUNT(*) FROM characters')
                 if await cursor.fetchone() is None: raise RuntimeError('Supabase database check failed')
                 await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS publication_status TEXT NOT NULL DEFAULT 'approved'")
+                await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS nsfw_enabled BOOLEAN NOT NULL DEFAULT FALSE")
                 await db.execute("ALTER TABLE character_creation_drafts ADD COLUMN IF NOT EXISTS session_token TEXT NOT NULL DEFAULT ''")
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -88,6 +89,7 @@ class CharacterStore:
                         CHECK(visibility IN ('private', 'public')),
                     publication_status TEXT NOT NULL DEFAULT 'approved'
                         CHECK(publication_status IN ('pending', 'approved', 'rejected')),
+                    nsfw_enabled INTEGER NOT NULL DEFAULT 0 CHECK(nsfw_enabled IN (0, 1)),
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS idx_characters_visibility
@@ -158,6 +160,8 @@ class CharacterStore:
             character_columns = {row[1] for row in await cursor.fetchall()}
             if "publication_status" not in character_columns:
                 await db.execute("ALTER TABLE characters ADD COLUMN publication_status TEXT NOT NULL DEFAULT 'approved'")
+            if "nsfw_enabled" not in character_columns:
+                await db.execute("ALTER TABLE characters ADD COLUMN nsfw_enabled INTEGER NOT NULL DEFAULT 0")
             cursor = await db.execute("PRAGMA table_info(character_creation_drafts)")
             draft_columns = {row[1] for row in await cursor.fetchall()}
             if "session_token" not in draft_columns:
@@ -241,6 +245,7 @@ class CharacterStore:
             personality=row["personality"], scenario=row["scenario"],
             first_message=row["first_message"], visibility=row["visibility"],
             publication_status=row["publication_status"],
+            nsfw_enabled=bool(row["nsfw_enabled"]),
         )
 
     async def create_character(
@@ -248,16 +253,39 @@ class CharacterStore:
         personality: str, scenario: str, first_message: str,
         visibility: str = "private",
         publication_status: str = "approved",
+        nsfw_enabled: bool = False,
     ) -> int:
         async with self._connect() as db:
             cursor = await db.execute(
                 """INSERT INTO characters
-                (creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status)
-                VALUES (?,?,?,?,?,?,?,?,?)""",
-                (creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status),
+                (creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled),
             )
             await db.commit()
             return int(cursor.lastrowid)
+
+    async def ensure_default_character(self) -> int:
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT id FROM characters WHERE creator_id='__fwapp_system__' LIMIT 1"
+            )
+            row = await cursor.fetchone()
+        if row:
+            return int(row["id"] if hasattr(row, "keys") else row[0])
+        return await self.create_character(
+            creator_id="__fwapp_system__",
+            name="default model",
+            tagline="A general-purpose assistant for everyday questions",
+            description="A helpful, multilingual AI assistant for ordinary daily questions, explanations, ideas and practical tasks.",
+            personality="Clear, friendly, thoughtful, direct and honest. Not a fictional roleplay character.",
+            scenario="A normal conversation. Help the user with whatever everyday question or task they bring.",
+            first_message="Hi! What can I help you with?",
+            visibility="public",
+            publication_status="approved",
+            nsfw_enabled=False,
+        )
 
     async def get_character(self, character_id: int) -> Character | None:
         async with self._connect() as db:
