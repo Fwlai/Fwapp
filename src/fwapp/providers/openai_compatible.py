@@ -37,7 +37,21 @@ class OpenAICompatibleProvider:
                     headers=headers,
                     json=payload,
                 )
-                response.raise_for_status()
+                if not response.is_success:
+                    try:
+                        body = response.json()
+                        error = body.get("error", {}) if isinstance(body, dict) else {}
+                        detail = error.get("message") if isinstance(error, dict) else None
+                        code = error.get("code") if isinstance(error, dict) else None
+                        if not detail:
+                            detail = "No provider error message returned"
+                        suffix = f" (code: {code})" if code else ""
+                    except ValueError:
+                        detail = "Provider returned a non-JSON error response"
+                        suffix = ""
+                    raise ProviderError(
+                        f"OpenRouter returned HTTP {response.status_code}{suffix}: {str(detail)[:800]}"
+                    )
                 data = response.json()
             return data["choices"][0]["message"]["content"].strip()
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
