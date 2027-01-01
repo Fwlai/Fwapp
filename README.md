@@ -60,6 +60,8 @@ Copy `.env.example` to `.env` and set:
 
 - `SOROUSH_BOT_TOKEN`: your Soroush Plus bot token
 - `GROQ_API_KEY`: your Groq API key
+- `WEBHOOK_BASE_URL`: optional public base URL for non-Render webhook hosting; Render supplies `RENDER_EXTERNAL_URL` automatically
+- `WAKE_GRACE_SECONDS`: startup discard window, 30 seconds by default
 
 The default Groq endpoint is `https://api.groq.com/openai/v1` and the default model is `openai/gpt-oss-120b`. You can override them with `AI_BASE_URL` and `AI_MODEL`. For backwards compatibility, `AI_API_KEY` is accepted if `GROQ_API_KEY` is not set.
 
