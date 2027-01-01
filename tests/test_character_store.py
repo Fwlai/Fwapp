@@ -386,3 +386,39 @@ async def test_edit_sessions_are_isolated_and_replaceable(tmp_path: Path) -> Non
     assert await store.get_edit_session("creator") == (character_id, "personality")
     await store.clear_edit_session("creator")
     assert await store.get_edit_session("creator") is None
+
+
+@pytest.mark.asyncio
+async def test_public_character_edits_wait_for_admin_approval(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Original name", "Tagline", "Backstory", "Personality",
+        "Scenario", "Opening", "public", publication_status="approved",
+    )
+
+    request_id = await store.request_character_edit("creator", character_id, "name", "Proposed name")
+    character = await store.get_character(character_id)
+    assert character is not None and character.name == "Original name"
+
+    changed, reviewed_character_id = await store.review_character_edit(request_id, approved=True)
+    assert changed is True
+    assert reviewed_character_id == character_id
+    character = await store.get_character(character_id)
+    assert character is not None and character.name == "Proposed name"
+
+
+@pytest.mark.asyncio
+async def test_rejected_public_character_edit_does_not_change_character(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Original name", "Tagline", "Backstory", "Personality",
+        "Scenario", "Opening", "public", publication_status="approved",
+    )
+
+    request_id = await store.request_character_edit("creator", character_id, "tagline", "New tagline")
+    changed, _ = await store.review_character_edit(request_id, approved=False)
+    assert changed is True
+    character = await store.get_character(character_id)
+    assert character is not None and character.tagline == "Tagline"
