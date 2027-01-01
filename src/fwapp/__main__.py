@@ -46,7 +46,8 @@ def main_menu_keyboard():
     builder.button(text="Create character", callback_data="menu:create")
     builder.button(text="My characters", callback_data="menu:mine")
     builder.button(text="Help", callback_data="menu:help")
-    builder.adjust(2, 2)
+    builder.button(text="Announcements", url="https://splus.ir/Fwapp")
+    builder.adjust(2, 2, 1)
     return builder.as_markup()
 
 
