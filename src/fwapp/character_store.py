@@ -273,3 +273,57 @@ class CharacterStore:
 
     async def full_history(self, chat_id: int) -> list[dict[str, str]]:
         return await self.history(chat_id, 2000)
+
+    async def set_tags(self, character_id: int, tags: list[str]) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("CREATE TABLE IF NOT EXISTS character_tags (character_id INTEGER NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(character_id,tag))")
+            await db.execute("DELETE FROM character_tags WHERE character_id=?", (character_id,))
+            clean = list(dict.fromkeys(t.strip().lower()[:32] for t in tags if t.strip()))[:10]
+            await db.executemany("INSERT OR IGNORE INTO character_tags(character_id,tag) VALUES (?,?)", [(character_id,t) for t in clean])
+            await db.commit()
+
+    async def tags(self, character_id: int) -> list[str]:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute("SELECT tag FROM character_tags WHERE character_id=? ORDER BY tag", (character_id,))
+            rows = await cursor.fetchall()
+        return [row[0] for row in rows]
+
+    async def toggle_like(self, user_id: str, character_id: int) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("CREATE TABLE IF NOT EXISTS character_likes (user_id TEXT NOT NULL, character_id INTEGER NOT NULL, PRIMARY KEY(user_id,character_id))")
+            cursor = await db.execute("SELECT 1 FROM character_likes WHERE user_id=? AND character_id=?", (user_id,character_id))
+            exists = await cursor.fetchone()
+            if exists:
+                await db.execute("DELETE FROM character_likes WHERE user_id=? AND character_id=?", (user_id,character_id))
+                liked = False
+            else:
+                await db.execute("INSERT INTO character_likes(user_id,character_id) VALUES (?,?)", (user_id,character_id))
+                liked = True
+            await db.commit()
+        return liked
+
+    async def like_count(self, character_id: int) -> int:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("CREATE TABLE IF NOT EXISTS character_likes (user_id TEXT NOT NULL, character_id INTEGER NOT NULL, PRIMARY KEY(user_id,character_id))")
+            cursor = await db.execute("SELECT COUNT(*) FROM character_likes WHERE character_id=?", (character_id,))
+            row = await cursor.fetchone()
+        return int(row[0])
+
+    async def report_character(self, reporter_id: str, character_id: int, reason: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            await db.execute("INSERT INTO character_reports(reporter_id,character_id,reason) VALUES (?,?,?)", (reporter_id,character_id,reason[:500]))
+            await db.commit()
+
+    async def set_creator_profile(self, user_id: str, display_name: str, bio: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("CREATE TABLE IF NOT EXISTS creator_profiles (user_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, bio TEXT NOT NULL)")
+            await db.execute("INSERT INTO creator_profiles(user_id,display_name,bio) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name,bio=excluded.bio", (user_id,display_name[:80],bio[:500]))
+            await db.commit()
+
+    async def creator_profile(self, user_id: str) -> tuple[str,str]:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("CREATE TABLE IF NOT EXISTS creator_profiles (user_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, bio TEXT NOT NULL)")
+            cursor = await db.execute("SELECT display_name,bio FROM creator_profiles WHERE user_id=?", (user_id,))
+            row = await cursor.fetchone()
+        return (row[0],row[1]) if row else ("","")
