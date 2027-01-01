@@ -338,6 +338,7 @@ async def create_runtime():
         await callback.answer()
         if action != "create":
             await store.delete_creation_draft(uid)
+        await store.clear_edit_session(uid)
         if action == "home":
             await callback.message.answer(WELCOME, reply_markup=main_menu_keyboard())
         elif action == "default":
@@ -740,8 +741,9 @@ async def create_runtime():
             "/regenerate  Regenerate the last reply\n"
             "/undo  Remove the last turn\n"
             "/reset  Clear the active chat history\n"
-            "/editchar ID | nsfw | on/off  Toggle mature 18+ mode on your character\n"
-            "/delete ID  Delete a character you created\n"
+            "Most actions are available from the glass-button menus.\n"
+            "/editchar ID | nsfw | on/off  Legacy text command for mature mode\n"
+            "/delete ID  Legacy text command\n"
             "/usage  Check your daily message limit"
         )
 
@@ -790,6 +792,8 @@ async def create_runtime():
         argument = argument.strip()
         if command.startswith("/") and command not in {"/create", "/cancel"}:
             await store.delete_creation_draft(uid)
+        if command.startswith("/"):
+            await store.clear_edit_session(uid)
 
         if not owner and message.text and text and not text.startswith("/"):
             await forward_to_owner(message, uid)
@@ -832,6 +836,7 @@ async def create_runtime():
 
         if command == "/cancel":
             await store.delete_creation_draft(uid)
+            await store.clear_edit_session(uid)
             await message.answer("Character creation cancelled", reply_markup=main_menu_keyboard())
             return
 
