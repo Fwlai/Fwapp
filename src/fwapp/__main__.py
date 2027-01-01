@@ -267,13 +267,10 @@ async def main() -> None:
                     if not changed:
                         await message.answer("پاسخی برای بازتولید وجود ندارد.")
                         return
-                history = await store.history(chat_id, settings.max_history_messages)
-                memories = await store.memories(uid, active_id)
-                persona = await store.get_persona(uid)
-                prompt = build_character_prompt(character, persona, memories, history)
                 try:
-                    answer = await provider.complete(prompt)
+                    answer = await generate_reply(uid, character, chat_id)
                 except ProviderError:
+                    logger.exception("AI provider request failed during regeneration")
                     await message.answer("سرویس هوش مصنوعی فعلاً پاسخ نمی‌دهد.")
                     return
                 await store.add_chat_message(chat_id, "assistant", answer)
