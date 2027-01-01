@@ -30,6 +30,7 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus. It
 - `/memory` - list memories for the active character
 - `/reset` - clear the active character chat history
 - `/delete <id>` - delete a character you created
+- `/editchar <id> | <field> | <value>` - edit a character field (`name`, `tagline`, `description`, `personality`, `scenario`, `first_message`, `visibility`)
 
 Character creation uses seven pipe-separated fields:
 
@@ -75,8 +76,8 @@ The provider currently targets the common `POST /chat/completions` API shape. Pr
 This is an early functional foundation, not a finished clone of Chai. The bot-side character catalog, creation, roleplay context, per-character history, persona, and explicit memory are implemented. The following still need work and live verification:
 
 - Rich multi-step character creator, avatar uploads, tags, categories, likes, and creator profiles
-- Edit, delete, and regenerate individual messages
-- Automatic memory summarization and retrieval for very long chats
+- Rich multi-step character creator, avatar uploads, categories, and creator discovery
+- Automatic continuity summaries for long roleplay chats, plus explicit per-character memories
 - Rate limiting, moderation, reporting, and privacy/export controls
 - Soroush Plus live integration tests and deployment on an always-on host
 - UI limitations of Soroush Plus compared with a native mobile app
