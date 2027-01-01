@@ -205,10 +205,17 @@ async def create_runtime():
         )
         return await provider.complete(prompt)
 
-    async def finish_creation(message: Message, uid: str, draft: list[str], visibility: str):
+    async def finish_creation(
+        message: Message, uid: str, draft: list[str], visibility: str, session_token: str
+    ):
         if len(draft) != 6 or visibility not in {"public", "private"}:
             await message.answer("I couldn't finish that character. Please try /create again")
             return
+        consumed_draft = await store.consume_creation_draft(uid, session_token)
+        if consumed_draft is None:
+            await message.answer("This creation session was cancelled or replaced")
+            return
+        draft = consumed_draft
         is_public_request = visibility == "public"
         character_id = await store.create_character(
             creator_id=uid,
@@ -221,7 +228,6 @@ async def create_runtime():
             visibility="private",
             publication_status="pending" if is_public_request else "approved",
         )
-        await store.delete_creation_draft(uid)
         await store.set_active_character(uid, character_id)
         chat_id = await store.get_chat_id(uid, character_id)
         await store.add_chat_message(chat_id, "assistant", draft[5])
@@ -418,7 +424,7 @@ async def create_runtime():
             await callback.answer("This creation session was cancelled or replaced", show_alert=True)
             return
         await callback.answer()
-        await finish_creation(callback.message, uid, draft, visibility)
+        await finish_creation(callback.message, uid, draft, visibility, token)
 
     @dispatcher.callback_query(F.data.startswith("pick:"))
     async def pick_character(callback: CallbackQuery) -> None:
@@ -558,8 +564,9 @@ async def create_runtime():
             if visibility not in {"public", "private"}:
                 await message.answer("The last field must be public or private")
                 return
-            await store.save_creation_draft(uid, parts[:6], uuid4().hex[:12])
-            await finish_creation(message, uid, parts[:6], visibility)
+            session_token = uuid4().hex[:12]
+            await store.save_creation_draft(uid, parts[:6], session_token)
+            await finish_creation(message, uid, parts[:6], visibility, session_token)
             return
 
         if command == "/mine":
@@ -785,10 +792,16 @@ async def create_runtime():
 
         draft = await store.get_creation_draft(uid)
         if draft is not None:
-            session_token = await store.get_creation_session_token(uid) or uuid4().hex[:12]
+            session_token = await store.get_creation_session_token(uid)
+            if not session_token:
+                session_token = uuid4().hex[:12]
+                await store.save_creation_draft(uid, draft, session_token)
             if len(draft) < 6:
                 draft.append(text[:4000])
-                await store.save_creation_draft(uid, draft, session_token)
+                saved = await store.update_creation_draft_if_session(uid, session_token, draft)
+                if not saved:
+                    await message.answer("This creation session was cancelled or replaced")
+                    return
                 if len(draft) < 6:
                     await message.answer(CREATE_PROMPTS[len(draft)])
                 else:
@@ -799,7 +812,7 @@ async def create_runtime():
                 return
             visibility = text.lower()
             if visibility in {"public", "private"}:
-                await finish_creation(message, uid, draft, visibility)
+                await finish_creation(message, uid, draft, visibility, session_token)
             else:
                 await message.answer(
                     "Choose public or private",
