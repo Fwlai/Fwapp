@@ -1,0 +1,1 @@
+"""Fwapp AI assistant bot."""
