@@ -60,6 +60,19 @@ async def test_callback_updates_are_deduplicated_by_their_message_chat():
 
 
 @pytest.mark.asyncio
+async def test_new_callback_on_an_old_message_is_not_mistaken_for_an_offline_message():
+    now = [200.0]
+    gate = WakeGate("START", grace_seconds=30, clock=lambda: now[0], wall_clock=lambda: 1000)
+    bot = FakeBot()
+    old_message = SimpleNamespace(chat=SimpleNamespace(id=42), date=100)
+    callback = SimpleNamespace(message=old_message)
+    update = SimpleNamespace(event=callback)
+
+    assert not await gate.discard_if_waking(update, bot)
+    assert bot.sent == []
+
+
+@pytest.mark.asyncio
 async def test_wake_gate_discards_non_message_updates_without_sending_panel():
     gate = WakeGate("START", grace_seconds=10, clock=lambda: 1.0, wall_clock=lambda: 1000)
     bot = FakeBot()
