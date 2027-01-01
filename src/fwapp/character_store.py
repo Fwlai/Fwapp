@@ -49,6 +49,10 @@ class CharacterStore:
                     user_id TEXT PRIMARY KEY,
                     persona TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TABLE IF NOT EXISTS active_characters (
+                    user_id TEXT PRIMARY KEY,
+                    character_id INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS character_memories (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_id TEXT NOT NULL,
@@ -155,6 +159,23 @@ class CharacterStore:
         async with aiosqlite.connect(self.path) as db:
             await db.execute("DELETE FROM character_messages WHERE chat_id=?", (chat_id,))
             await db.commit()
+
+    async def set_active_character(self, user_id: str, character_id: int) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO active_characters(user_id,character_id) VALUES (?,?)
+                ON CONFLICT(user_id) DO UPDATE SET character_id=excluded.character_id""",
+                (user_id, character_id),
+            )
+            await db.commit()
+
+    async def get_active_character(self, user_id: str) -> int | None:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT character_id FROM active_characters WHERE user_id=?", (user_id,)
+            )
+            row = await cursor.fetchone()
+        return int(row[0]) if row else None
 
     async def set_persona(self, user_id: str, persona: str) -> None:
         async with aiosqlite.connect(self.path) as db:
