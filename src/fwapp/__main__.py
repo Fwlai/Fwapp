@@ -148,8 +148,9 @@ async def create_runtime():
         username = (getattr(user, "username", None) or "").strip().lstrip("@").lower()
         if username == OWNER_USERNAME:
             return True
-        owner_chat_id = await store.get_owner_chat_id()
-        return bool(owner_chat_id and chat_id is not None and str(chat_id) == owner_chat_id)
+        owner_user_id = await store.get_owner_user_id()
+        user_id = getattr(user, "id", None) if user is not None else None
+        return bool(owner_user_id and user_id is not None and str(user_id) == owner_user_id)
 
     async def is_owner(message: Message) -> bool:
         return await is_owner_user(message.from_user, message.chat.id)
@@ -498,6 +499,7 @@ async def create_runtime():
         owner = await is_owner(message)
         if owner:
             await store.set_owner_chat_id(message.chat.id)
+            await store.set_owner_user_id(uid)
 
         command, _, argument = text.partition(" ")
         command = command.split("@", 1)[0].lower()
