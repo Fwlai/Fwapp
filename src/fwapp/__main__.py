@@ -494,6 +494,11 @@ async def create_runtime():
                     )
                 await callback.answer("Sent for approval" if changed else "Could not request", show_alert=True)
                 return
+            if field == "visibility" and value == "private":
+                changed = await store.update_character_field(uid, character_id, field, value)
+                await callback.answer("Character is now private" if changed else "Could not update", show_alert=True)
+                await callback.message.answer("Visibility updated", reply_markup=edit_fields_keyboard(character_id))
+                return
             if character.visibility == "public" and character.publication_status == "approved":
                 try:
                     request_id = await store.request_character_edit(uid, character_id, field, value)
