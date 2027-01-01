@@ -10,7 +10,6 @@ from fwapp.character_engine import build_character_prompt
 from fwapp.character_store import CharacterStore
 from fwapp.config import load_settings
 from fwapp.providers.openai_compatible import OpenAICompatibleProvider, ProviderError
-from fwapp.startup import discard_startup_updates
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("fwapp")
@@ -40,7 +39,7 @@ def character_keyboard(characters):
     return builder.as_markup()
 
 
-async def main() -> None:
+async def create_runtime():
     settings = load_settings()
     store = CharacterStore(settings.database_path)
     await store.initialize()
@@ -418,10 +417,13 @@ async def main() -> None:
         await store.add_chat_message(chat_id, "assistant", answer)
         await message.answer(answer)
 
-    logger.info("Discarding messages received while Fwapp was asleep")
-    next_offset = await discard_startup_updates(bot, WELCOME)
-    logger.info("Starting Fwapp polling after startup drain")
-    await dispatcher.start_polling(bot, offset=next_offset, drop_pending_updates=False)
+    return settings, bot, dispatcher
+
+
+async def main() -> None:
+    _, bot, dispatcher = await create_runtime()
+    logger.info("Starting Fwapp in local polling mode")
+    await dispatcher.start_polling(bot, drop_pending_updates=True)
 
 
 if __name__ == "__main__":
