@@ -264,3 +264,81 @@ async def test_owner_identity_is_persisted_separately_from_owner_chat(tmp_path: 
     await store.set_owner_user_id("200")
     assert await store.get_owner_chat_id() == "100"
     assert await store.get_owner_user_id() == "200"
+
+
+@pytest.mark.asyncio
+async def test_default_model_is_public_pinned_and_protected(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    default_id = await store.ensure_default_character()
+    public_id = await store.create_character(
+        "creator", "Custom public bot", "A custom character", "Backstory", "Personality",
+        "Scenario", "Hello", "public",
+    )
+
+    default = await store.get_character(default_id)
+    assert default is not None
+    assert default.name == "default model"
+    assert default.creator_id == "__fwapp_system__"
+    assert default.visibility == "public"
+    assert default.nsfw_enabled is False
+    assert [item.id for item in await store.discover()] == [default_id, public_id]
+    assert not await store.delete_character("admin", default_id, is_admin=True)
+    assert not await store.update_character_field("__fwapp_system__", default_id, "name", "Renamed")
+
+
+@pytest.mark.asyncio
+async def test_creator_controls_mature_mode_and_adult_access_is_persisted(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mature character", "Adults only", "Backstory", "Personality",
+        "Scenario", "Hello", "public", nsfw_enabled=True,
+    )
+    character = await store.get_character(character_id)
+    assert character is not None and character.nsfw_enabled is True
+
+    assert not await store.has_mature_access("reader")
+    await store.confirm_mature_access("reader")
+    assert await store.has_mature_access("reader")
+
+    assert await store.update_character_field("creator", character_id, "nsfw", "off")
+    character = await store.get_character(character_id)
+    assert character is not None and character.nsfw_enabled is False
+    assert await store.update_character_field("creator", character_id, "nsfw", "on")
+    character = await store.get_character(character_id)
+    assert character is not None and character.nsfw_enabled is True
+    assert not await store.update_character_field("stranger", character_id, "nsfw", "off")
+
+
+def test_mature_mode_prompt_allows_adult_fiction_without_changing_standard_mode() -> None:
+    from fwapp.character_engine import Character
+
+    common = dict(
+        id=1, creator_id="creator", name="Mira", tagline="A character",
+        description="Backstory", personality="Direct", scenario="A scene",
+        first_message="Hello", visibility="public",
+    )
+    mature = Character(**common, nsfw_enabled=True)
+    standard = Character(**common, nsfw_enabled=False)
+
+    mature_prompt = build_character_prompt(mature, "", [], [])[0]["content"]
+    standard_prompt = build_character_prompt(standard, "", [], [])[0]["content"]
+    assert "MATURE ROLEPLAY MODE" in mature_prompt
+    assert "direct, explicit language" in mature_prompt
+    assert "STANDARD MODE" in standard_prompt
+    assert "MATURE ROLEPLAY MODE" not in standard_prompt
+
+
+def test_default_model_uses_a_general_assistant_prompt() -> None:
+    from fwapp.character_engine import Character
+
+    default = Character(
+        id=1, creator_id="__fwapp_system__", name="default model",
+        tagline="General assistant", description="Everyday help",
+        personality="Helpful", scenario="Normal conversation",
+        first_message="Hi", visibility="public",
+    )
+    prompt = build_character_prompt(default, "", [], [])[0]["content"]
+    assert "general-purpose AI assistant" in prompt
+    assert "not roleplaying a fictional character" in prompt
