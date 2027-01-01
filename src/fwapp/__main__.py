@@ -408,6 +408,9 @@ async def create_runtime():
             return
         approved = parts[1] == "approve"
         changed = await store.review_publication(character_id, approved)
+        if not changed:
+            await callback.answer("This request was already reviewed", show_alert=True)
+            return
         await callback.answer("Approved" if approved else "Rejected", show_alert=True)
         if changed:
             result = "approved and is now public" if approved else "rejected and remains private"
