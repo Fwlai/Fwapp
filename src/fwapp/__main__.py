@@ -18,7 +18,7 @@ logger = logging.getLogger("fwapp")
 OWNER_USERNAME = "felai"
 DAILY_MESSAGE_LIMIT = 5
 
-WELCOME = "Hey! Welcome to Fwapp\nPick what you want to do"
+WELCOME = "Pick what you want to do"
 CREATE_PROMPTS = [
     "What's the character's name?",
     "Give them a short description",
