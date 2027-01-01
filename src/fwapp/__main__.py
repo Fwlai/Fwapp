@@ -19,19 +19,6 @@ OWNER_USERNAME = "felai"
 DAILY_MESSAGE_LIMIT = 5
 
 WELCOME = "Hey! Welcome to Fwapp\nPick what you want to do"
-TERMS_OF_SERVICE = (
-    "Terms of Service\\n\\n"
-    "By using Fwapp, you understand that:\\n\\n"
-    "• Messages you send to this bot are automatically forwarded to @felai, the bot administrator. "
-    "Administrators may review them when necessary for moderation, safety, support, or investigating abuse. "
-    "Your Soroush account details may also be visible with forwarded messages.\\n\\n"
-    "• Each user can send up to 5 AI roleplay messages per UTC day. The limit resets at 00:00 UTC. "
-    "Commands, browsing, and character creation do not count. The @felai owner account has unlimited access.\\n\\n"
-    "• Character replies are AI-generated and may be inaccurate or unexpected.\\n\\n"
-    "• Public characters can be viewed by other users. Private characters are only available to their creator.\\n\\n"
-    "Use Fwapp responsibly and do not send information you do not want shared with the bot administrator."
-)
-
 CREATE_PROMPTS = [
     "What's the character's name?",
     "Give them a short description",
@@ -59,7 +46,6 @@ def main_menu_keyboard():
     builder.button(text="Create character", callback_data="menu:create")
     builder.button(text="My characters", callback_data="menu:mine")
     builder.button(text="Help", callback_data="menu:help")
-    builder.button(text="Terms of Service", callback_data="menu:terms")
     builder.adjust(2, 2)
     return builder.as_markup()
 
@@ -114,7 +100,6 @@ async def create_runtime():
                 BotCommand(command="mine", description="Show your characters"),
                 BotCommand(command="help", description="Show all commands"),
                 BotCommand(command="usage", description="Check your daily message limit"),
-                BotCommand(command="terms", description="Read the Terms of Service"),
             ]
         )
     except Exception:
@@ -242,8 +227,6 @@ async def create_runtime():
                 )
         elif action == "help":
             await callback.message.answer(help_text(), reply_markup=main_menu_keyboard())
-        elif action == "terms":
-            await callback.message.answer(TERMS_OF_SERVICE, reply_markup=main_menu_keyboard())
 
     @dispatcher.callback_query(F.data.startswith("create:"))
     async def create_visibility_callback(callback: CallbackQuery) -> None:
@@ -314,7 +297,6 @@ async def create_runtime():
             "/undo  Remove the last turn\n"
             "/reset  Clear the active chat history\n"
             "/delete ID  Delete a character you created\n"
-            "/terms  Read the Terms of Service\\n"
             "/usage  Check your daily message limit"
         )
 
@@ -334,15 +316,11 @@ async def create_runtime():
         command = command.split("@", 1)[0].lower()
         argument = argument.strip()
 
-        if not owner:
+        if not owner and message.text and text and not text.startswith("/"):
             await forward_to_owner(message, uid)
 
         if command == "/start":
             await message.answer(WELCOME, reply_markup=main_menu_keyboard())
-            return
-
-        if command == "/terms":
-            await message.answer(TERMS_OF_SERVICE, reply_markup=main_menu_keyboard())
             return
 
         if not text:
