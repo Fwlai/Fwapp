@@ -77,7 +77,7 @@ cp .env.example .env
 python -m fwapp
 ```
 
-GitHub Actions runs checks only. For Render, run the FastAPI webhook service with `uvicorn fwapp.web:app --host 0.0.0.0 --port $PORT`. The service registers its Soroush Plus webhook automatically. Render's inbound webhook request wakes a sleeping free web service. During the first 30 seconds after startup, updates are acknowledged and discarded; Fwapp sends one welcome panel per chat, even if that chat sent multiple messages. Updates arriving after the wake window are handled normally. Set `WAKE_GRACE_SECONDS` to change the wake window.
+GitHub Actions runs checks only. For Render, run the FastAPI webhook service with `uvicorn fwapp.web:app --host 0.0.0.0 --port $PORT`. The service registers its Soroush Plus webhook automatically. Render's inbound webhook request wakes a sleeping free web service. During the first 30 seconds after startup, updates are acknowledged and discarded; Fwapp sends one welcome panel per chat, even if that chat sent multiple messages. The timestamp check also discards delayed deliveries of messages sent before the service started, even if Soroush retries them after the 30-second window. New messages after the wake window are handled normally. Set `WAKE_GRACE_SECONDS` to change the wake window.
 
 ## Not finished yet
 
