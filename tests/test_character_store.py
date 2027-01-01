@@ -221,3 +221,46 @@ async def test_stale_creation_session_cannot_overwrite_or_consume_new_session(tm
     assert await store.get_creation_session_token("user-a") == "new-token"
     assert await store.consume_creation_draft("user-a", "new-token") == ["New"]
     assert await store.get_creation_draft("user-a") is None
+
+
+@pytest.mark.asyncio
+async def test_character_deletion_cleans_related_chat_and_discovery_data(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "public",
+    )
+    chat_id = await store.get_chat_id("user-a", character_id)
+    await store.add_chat_message(chat_id, "user", "Keep this private")
+    await store.set_summary(chat_id, "A summary")
+    await store.add_memory("user-a", character_id, "Silver key")
+    await store.set_tags(character_id, ["space"])
+    await store.toggle_like("user-a", character_id)
+    await store.report_character("user-b", character_id, "Test report")
+    await store.set_active_character("user-a", character_id)
+
+    assert await store.delete_character("creator", character_id)
+    assert await store.get_character(character_id) is None
+    async with store._connect() as db:
+        for table, column in (
+            ("character_chats", "character_id"),
+            ("character_memories", "character_id"),
+            ("character_tags", "character_id"),
+            ("character_likes", "character_id"),
+            ("character_reports", "character_id"),
+        ):
+            cursor = await db.execute(f"SELECT COUNT(*) FROM {table} WHERE {column}=?", (character_id,))
+            assert (await cursor.fetchone())[0] == 0
+        cursor = await db.execute("SELECT COUNT(*) FROM active_characters WHERE character_id=?", (character_id,))
+        assert (await cursor.fetchone())[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_owner_identity_is_persisted_separately_from_owner_chat(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    await store.set_owner_chat_id(100)
+    await store.set_owner_user_id("200")
+    assert await store.get_owner_chat_id() == "100"
+    assert await store.get_owner_user_id() == "200"
