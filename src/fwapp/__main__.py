@@ -758,6 +758,33 @@ async def create_runtime():
             await store.set_owner_chat_id(message.chat.id)
             await store.set_owner_user_id(uid)
 
+        edit_session = await store.get_edit_session(uid)
+        if edit_session and text and not text.startswith("/"):
+            character_id, field = edit_session
+            character = await store.get_character(character_id)
+            await store.clear_edit_session(uid)
+            if not character or character.creator_id != uid:
+                await message.answer("This edit session is no longer available", reply_markup=main_menu_keyboard())
+                return
+            if character.visibility == "public" and character.publication_status == "approved":
+                try:
+                    request_id = await store.request_character_edit(uid, character_id, field, text)
+                    owner_chat_id = await store.get_owner_chat_id()
+                    destination = owner_chat_id or f"@{OWNER_USERNAME}"
+                    await bot.send_message(
+                        chat_id=destination,
+                        text=f"Edit approval request for public character\\nCharacter: {character.name}\\nID: {character.id}\\nCreator: {uid}\\nField: {field}\\nNew value: {text[:2500]}",
+                        reply_markup=edit_review_keyboard(request_id),
+                    )
+                    await message.answer("Edit sent to @felai for approval. The public version remains unchanged until approval.", reply_markup=main_menu_keyboard())
+                except Exception:
+                    logger.exception("Could not submit public character edit request")
+                    await message.answer("Could not submit this edit. Please try again.", reply_markup=main_menu_keyboard())
+            else:
+                changed = await store.update_character_field(uid, character_id, field, text)
+                await message.answer("Character updated" if changed else "Could not update character", reply_markup=edit_fields_keyboard(character_id))
+            return
+
         command, _, argument = text.partition(" ")
         command = command.split("@", 1)[0].lower()
         argument = argument.strip()
