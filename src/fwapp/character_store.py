@@ -23,13 +23,8 @@ class _PostgresConnection:
     async def execute(self, sql: str, parameters=()):
         ignored = sql.lstrip().upper().startswith('INSERT OR IGNORE')
         query = re.sub(r'^INSERT OR IGNORE', 'INSERT', sql.strip(), flags=re.I)
-        index = 0
-        def replace_placeholder(_match):
-            nonlocal index
-            index += 1
-            return chr(36) + str(index)
-        query = query.replace('?', '§')
-        query = ''.join(chr(36) + str(i + 1) if ch == '§' else ch for i, ch in enumerate(query))
+        parts = query.split('?')
+        query = parts[0] + ''.join(chr(36) + str(i) + parts[i] for i in range(1, len(parts)))
         query = query.replace(' LIKE ', ' ILIKE ')
         if ignored and 'ON CONFLICT' not in query.upper():
             query = query.rstrip().rstrip(';') + ' ON CONFLICT DO NOTHING'
@@ -48,13 +43,9 @@ class _PostgresConnection:
         cursor.rowcount = int(count) if count.isdigit() else 0
         return cursor
     async def executemany(self, sql: str, parameters):
-        query = sql.strip().replace('?', '§')
-        index = 0
-        def replace_placeholder(_match):
-            nonlocal index
-            index += 1
-            return chr(36) + str(index)
-        query = ''.join(chr(36) + str(i + 1) if ch == '§' else ch for i, ch in enumerate(query))
+        query = sql.strip()
+        parts = query.split('?')
+        query = parts[0] + ''.join(chr(36) + str(i) + parts[i] for i in range(1, len(parts)))
         ignored = sql.lstrip().upper().startswith('INSERT OR IGNORE')
         query = re.sub(r'^INSERT OR IGNORE', 'INSERT', query, flags=re.I)
         if ignored and 'ON CONFLICT' not in query.upper():
