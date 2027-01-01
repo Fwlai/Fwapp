@@ -14,20 +14,17 @@ class OpenAICompatibleProvider:
 
     async def complete(self, messages: list[dict[str, str]]) -> str:
         if not self.api_key or not self.model:
-            raise ProviderError("AI provider is not configured. Set OPENROUTER_API_KEY and AI_MODEL.")
+            raise ProviderError("AI provider is not configured. Set AI_API_KEY and DEFAULT_AI_MODEL.")
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/Fwlai/Fwapp",
-            "X-Title": "Fwapp",
         }
         payload = {
             "model": self.model,
             "messages": messages,
             "temperature": 0.9,
-            "max_tokens": 1400,
-            "reasoning": {"effort": "low", "exclude": True},
+            "max_completion_tokens": 1400,
         }
 
         try:
@@ -50,7 +47,7 @@ class OpenAICompatibleProvider:
                         detail = "Provider returned a non-JSON error response"
                         suffix = ""
                     raise ProviderError(
-                        f"OpenRouter returned HTTP {response.status_code}{suffix}: {str(detail)[:800]}"
+                        f"Groq returned HTTP {response.status_code}{suffix}: {str(detail)[:800]}"
                     )
                 data = response.json()
             return data["choices"][0]["message"]["content"].strip()
