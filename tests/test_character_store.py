@@ -92,8 +92,10 @@ async def test_tags_likes_reports_and_creator_profiles(tmp_path: Path) -> None:
         "creator", "Mira", "Astronaut", "Backstory", "Curious",
         "Station", "Hello", "public",
     )
-    await store.set_tags(character_id, ["Sci-Fi", "space", "Sci-Fi"])
+    await store.set_tags(character_id, ["#Sci-Fi", "space", "Sci-Fi"])
     assert await store.tags(character_id) == ["sci-fi", "space"]
+    assert [c.id for c in await store.discover("#sci-fi")] == [character_id]
+    assert [c.id for c in await store.discover("space")] == [character_id]
     assert await store.toggle_like("user-a", character_id) is True
     assert await store.like_count(character_id) == 1
     assert await store.toggle_like("user-a", character_id) is False
