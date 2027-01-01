@@ -73,7 +73,8 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
                        offset: int = 0, has_next: bool = False):
     builder = InlineKeyboardBuilder()
     for character in characters:
-        label = f"{character.name} · {character.tagline[:32]}".strip(" ·")
+        marker = "💬 " if character.creator_id == "__fwapp_system__" else ("🔞 " if character.nsfw_enabled else "")
+        label = f"{marker}{character.name} · {character.tagline[:32]}".strip(" ·")
         builder.button(text=label[:64], callback_data=f"pick:{character.id}")
         if character.creator_id != "__fwapp_system__" and (owner or character.creator_id == uid):
             builder.button(text=f"Delete · {character.name[:24]}", callback_data=f"delete:ask:{character.id}")
