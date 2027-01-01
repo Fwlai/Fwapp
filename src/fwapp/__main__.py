@@ -986,11 +986,11 @@ async def create_runtime():
             )
             return
 
-        if not owner:
+        if not owner and character.creator_id != "__fwapp_system__":
             allowed, count = await store.consume_daily_message(uid, limit=DAILY_MESSAGE_LIMIT)
             if not allowed:
                 await message.answer(
-                    "You've used all 5 messages for today\nCome back after UTC midnight",
+                    "You've used all 5 roleplay messages for today\nCome back after UTC midnight",
                     reply_markup=main_menu_keyboard(),
                 )
                 return
