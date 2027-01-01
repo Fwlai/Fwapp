@@ -59,6 +59,7 @@ def main_menu_keyboard():
     builder.button(text="Create character", callback_data="menu:create")
     builder.button(text="My characters", callback_data="menu:mine")
     builder.button(text="Help", callback_data="menu:help")
+    builder.button(text="Terms of Service", callback_data="menu:terms")
     builder.adjust(2, 2)
     return builder.as_markup()
 
@@ -313,6 +314,7 @@ async def create_runtime():
             "/undo  Remove the last turn\n"
             "/reset  Clear the active chat history\n"
             "/delete ID  Delete a character you created\n"
+            "/terms  Read the Terms of Service\\n"
             "/usage  Check your daily message limit"
         )
 
