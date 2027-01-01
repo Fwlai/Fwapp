@@ -46,9 +46,8 @@ def main_menu_keyboard():
     builder.button(text="default model", callback_data="menu:default")
     builder.button(text="Discover", callback_data="menu:discover")
     builder.button(text="Create character", callback_data="menu:create")
-    builder.button(text="My characters", callback_data="menu:mine")
+    builder.button(text="My characters · Edit", callback_data="menu:mine")
     builder.button(text="Chat tools", callback_data="menu:tools")
-    builder.button(text="Edit my characters", callback_data="menu:mine")
     builder.button(text="Creator profile", callback_data="menu:profile")
     builder.button(text="Admin review", callback_data="menu:admin")
     builder.button(text="Help", callback_data="menu:help")
@@ -492,6 +491,11 @@ async def create_runtime():
             return
         action = callback.data.split(":", 1)[1]
         await store.clear_edit_session(uid)
+        if action == "usage":
+            count = await store.daily_message_count(uid)
+            await callback.answer()
+            await callback.message.answer(f"Today's roleplay messages: {count}/{DAILY_MESSAGE_LIMIT}", reply_markup=tools_keyboard())
+            return
         active_id = await store.get_active_character(uid)
         if not active_id:
             await callback.answer("Pick a character first", show_alert=True)
@@ -960,7 +964,6 @@ async def create_runtime():
                     else:
                         await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
                         await message.answer("Creator profile saved", reply_markup=tools_keyboard())
-                return
                 return
             if field == "report":
                 await store.report_character(uid, character_id, text)
