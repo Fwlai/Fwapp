@@ -342,3 +342,47 @@ def test_default_model_uses_a_general_assistant_prompt() -> None:
     prompt = build_character_prompt(default, "", [], [])[0]["content"]
     assert "general-purpose AI assistant" in prompt
     assert "not roleplaying a fictional character" in prompt
+
+
+@pytest.mark.asyncio
+async def test_approved_public_character_edits_wait_for_owner_review(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Public Mira", "Original tagline", "Backstory", "Personality",
+        "Scenario", "Hello", "public", publication_status="approved",
+    )
+
+    request_id = await store.request_character_edit("creator", character_id, "tagline", "New tagline")
+    current = await store.get_character(character_id)
+    assert current is not None and current.tagline == "Original tagline"
+
+    with pytest.raises(ValueError):
+        await store.request_character_edit("creator", character_id, "name", "Conflicting edit")
+
+    changed, reviewed_id = await store.review_character_edit(request_id, approved=True)
+    assert changed and reviewed_id == character_id
+    updated = await store.get_character(character_id)
+    assert updated is not None and updated.tagline == "New tagline"
+
+    second_request = await store.request_character_edit("creator", character_id, "nsfw", "on")
+    changed, reviewed_id = await store.review_character_edit(second_request, approved=False)
+    assert changed and reviewed_id == character_id
+    unchanged = await store.get_character(character_id)
+    assert unchanged is not None and unchanged.nsfw_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_edit_sessions_are_isolated_and_replaceable(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Tagline", "Backstory", "Personality",
+        "Scenario", "Hello", "private",
+    )
+    await store.set_edit_session("creator", character_id, "name")
+    assert await store.get_edit_session("creator") == (character_id, "name")
+    await store.set_edit_session("creator", character_id, "personality")
+    assert await store.get_edit_session("creator") == (character_id, "personality")
+    await store.clear_edit_session("creator")
+    assert await store.get_edit_session("creator") is None
