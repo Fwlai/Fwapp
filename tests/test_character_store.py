@@ -184,3 +184,40 @@ async def test_creation_session_token_is_replaced_and_removed_with_draft(tmp_pat
 
     await store.delete_creation_draft("user-a")
     assert await store.get_creation_session_token("user-a") is None
+
+
+@pytest.mark.asyncio
+async def test_existing_character_cannot_be_made_public_without_review(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "private",
+    )
+
+    assert await store.update_character_field("creator", character_id, "visibility", "public")
+    character = await store.get_character(character_id)
+    assert character is not None
+    assert character.visibility == "private"
+    assert character.publication_status == "pending"
+    assert await store.discover() == []
+
+    assert await store.review_publication(character_id, approved=True)
+    character = await store.get_character(character_id)
+    assert character is not None
+    assert character.visibility == "public"
+
+
+@pytest.mark.asyncio
+async def test_stale_creation_session_cannot_overwrite_or_consume_new_session(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    await store.save_creation_draft("user-a", ["Old"], "old-token")
+    await store.save_creation_draft("user-a", ["New"], "new-token")
+
+    assert not await store.update_creation_draft_if_session("user-a", "old-token", ["Stale"])
+    assert await store.get_creation_draft("user-a") == ["New"]
+    assert await store.consume_creation_draft("user-a", "old-token") is None
+    assert await store.get_creation_session_token("user-a") == "new-token"
+    assert await store.consume_creation_draft("user-a", "new-token") == ["New"]
+    assert await store.get_creation_draft("user-a") is None
