@@ -40,8 +40,12 @@ class WakeGate:
         self._lock = asyncio.Lock()
 
     async def discard_if_waking(self, update: Any, bot: Any) -> bool:
+        event = getattr(update, "event", None)
         message = _message_from_update(update)
-        message_date = getattr(message, "date", None) if message is not None else None
+        is_message_event = getattr(event, "chat", None) is not None
+        message_date = None
+        if is_message_event and message is not None:
+            message_date = getattr(message, "edit_date", None) or getattr(message, "date", None)
         arrived_before_start = (
             isinstance(message_date, (int, float)) and message_date < self._started_at
         )
