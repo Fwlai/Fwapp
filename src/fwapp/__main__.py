@@ -774,6 +774,12 @@ async def create_runtime():
             if not character:
                 await message.answer("The active character is no longer available")
                 return
+            if character.nsfw_enabled and not await store.has_mature_access(uid):
+                await message.answer(
+                    "This character is for adults only. Confirm that you are 18 or older to continue.",
+                    reply_markup=adult_access_keyboard(character.id),
+                )
+                return
             if command == "/undo":
                 changed = await store.remove_last_turn(chat_id)
                 await message.answer("Last turn removed" if changed else "Nothing to undo")
@@ -970,6 +976,12 @@ async def create_runtime():
             await message.answer(
                 "Your active character is no longer available. Pick another one",
                 reply_markup=main_menu_keyboard(),
+            )
+            return
+        if character.nsfw_enabled and not await store.has_mature_access(uid):
+            await message.answer(
+                "This character is for adults only. Confirm that you are 18 or older to continue.",
+                reply_markup=adult_access_keyboard(character.id),
             )
             return
 
