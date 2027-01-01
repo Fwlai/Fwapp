@@ -196,6 +196,39 @@ class CharacterStore:
             row = await cursor.fetchone()
         return str(row[0]) if row and row[0] else None
 
+    async def update_creation_draft_if_session(
+        self, user_id: str, session_token: str, fields: list[str]
+    ) -> bool:
+        import json
+        async with self._connect() as db:
+            cursor = await db.execute(
+                """UPDATE character_creation_drafts
+                SET fields_json=?, updated_at=CURRENT_TIMESTAMP
+                WHERE user_id=? AND session_token=?""",
+                (json.dumps(fields, ensure_ascii=False), user_id, session_token),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def consume_creation_draft(self, user_id: str, session_token: str) -> list[str] | None:
+        import json
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT fields_json FROM character_creation_drafts WHERE user_id=? AND session_token=?",
+                (user_id, session_token),
+            )
+            row = await cursor.fetchone()
+            if not row:
+                return None
+            deleted = await db.execute(
+                "DELETE FROM character_creation_drafts WHERE user_id=? AND session_token=?",
+                (user_id, session_token),
+            )
+            if deleted.rowcount == 0:
+                return None
+            await db.commit()
+        return json.loads(row[0])
+
     async def delete_creation_draft(self, user_id: str) -> None:
         async with self._connect() as db:
             await db.execute("DELETE FROM character_creation_drafts WHERE user_id=?", (user_id,))
