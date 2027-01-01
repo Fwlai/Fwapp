@@ -16,7 +16,8 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 - Edit latest user turn, regenerate latest character response and undo latest turn
 - Character tags, likes, reports and creator profiles
 - SQLite persistence and configurable AI endpoint/model
-- Sleep-wake startup: discard all messages received while offline and send one welcome panel per chat before normal polling resumes
+- Webhook-based wake-up for sleeping Render free web services
+- Wake gate: discard messages received during cold start and send only one welcome panel per chat
 - GitHub Actions compile and test checks
 
 ## Commands
@@ -76,7 +77,7 @@ cp .env.example .env
 python -m fwapp
 ```
 
-GitHub Actions runs checks only. On a host that sleeps while idle, Fwapp drains and discards the offline update backlog on startup, sends one welcome panel per affected chat, then begins normal polling. Messages sent after polling resumes are handled normally.
+GitHub Actions runs checks only. For Render, run the FastAPI webhook service with `uvicorn fwapp.web:app --host 0.0.0.0 --port $PORT`. The service registers its Soroush Plus webhook automatically. Render's inbound webhook request wakes a sleeping free web service. During the first 30 seconds after startup, updates are acknowledged and discarded; Fwapp sends one welcome panel per chat, even if that chat sent multiple messages. Updates arriving after the wake window are handled normally. Set `WAKE_GRACE_SECONDS` to change the wake window.
 
 ## Not finished yet
 
@@ -88,6 +89,7 @@ This is a substantial bot-side foundation, not a feature-identical Chai clone. S
 - Message-level media, voice and image generation
 - Admin moderation workflow for reports
 - Rate limits, block lists, data export and account deletion
+- Persistent database storage for Render free instances (their local filesystem is ephemeral)
 - Live end-to-end verification with a real Soroush Plus bot token and Groq API key
 
 Soroush Plus bot UI limits the experience compared with a native app.
