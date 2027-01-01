@@ -722,3 +722,20 @@ class CharacterStore:
             )
             row = await cursor.fetchone()
         return str(row[0]) if row else None
+
+    async def set_owner_user_id(self, user_id: str) -> None:
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO fwapp_settings(key, value) VALUES ('owner_user_id', ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP""",
+                (str(user_id),),
+            )
+            await db.commit()
+
+    async def get_owner_user_id(self) -> str | None:
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT value FROM fwapp_settings WHERE key='owner_user_id'"
+            )
+            row = await cursor.fetchone()
+        return str(row[0]) if row else None
