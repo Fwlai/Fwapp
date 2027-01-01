@@ -105,8 +105,10 @@ def tools_keyboard():
     builder.button(text="Save a memory", callback_data="tool:remember")
     builder.button(text="Set my persona", callback_data="tool:persona")
     builder.button(text="Clear chat history", callback_data="tool:reset")
+    builder.button(text="Creator profile", callback_data="tool:profile")
+    builder.button(text="Message usage", callback_data="tool:usage")
     builder.button(text="Main menu", callback_data="menu:home")
-    builder.adjust(2, 2, 2, 1)
+    builder.adjust(2, 2, 2, 2, 1)
     return builder.as_markup()
 
 
@@ -506,6 +508,11 @@ async def create_runtime():
             )
             return
         chat_id = await store.get_chat_id(uid, active_id)
+        if action == "usage":
+            count = await store.daily_message_count(uid)
+            await callback.answer()
+            await callback.message.answer(f"Today's roleplay messages: {count}/{DAILY_MESSAGE_LIMIT}", reply_markup=tools_keyboard())
+            return
         if action == "memory":
             memories = await store.memories(uid, active_id)
             await callback.answer()
@@ -514,12 +521,15 @@ async def create_runtime():
                 reply_markup=tools_keyboard(),
             )
             return
-        if action in {"remember", "persona"}:
+        if action in {"remember", "persona", "profile"}:
             await store.set_edit_session(uid, active_id, f"user:{action}")
             await callback.answer()
-            await callback.message.answer(
-                "Send the memory you want to save." if action == "remember" else "Send your persona text."
-            )
+            prompts = {
+                "remember": "Send the memory you want to save.",
+                "persona": "Send your persona text.",
+                "profile": "Send your creator profile as Display name | About you.",
+            }
+            await callback.message.answer(prompts[action])
             return
         if action == "reset":
             await callback.answer()
@@ -945,11 +955,12 @@ async def create_runtime():
                     await message.answer("Memory saved for this character", reply_markup=tools_keyboard())
                 elif action == "profile":
                     parts = text.split("|", 1)
-                    if len(parts) != 2:
-                        await message.answer("Send display name | short bio. Or /cancel to stop.", reply_markup=main_menu_keyboard())
-                        return
-                    await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
-                    await message.answer("Creator profile saved.", reply_markup=main_menu_keyboard())
+                    if len(parts) != 2 or not parts[0].strip():
+                        await message.answer("Use: Display name | About you", reply_markup=tools_keyboard())
+                    else:
+                        await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
+                        await message.answer("Creator profile saved", reply_markup=tools_keyboard())
+                return
                 return
             if field == "report":
                 await store.report_character(uid, character_id, text)
