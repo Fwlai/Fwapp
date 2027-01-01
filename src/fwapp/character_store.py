@@ -208,3 +208,65 @@ class CharacterStore:
             )
             rows = await cursor.fetchall()
         return [row[0] for row in rows]
+
+    async def get_summary(self, chat_id: int) -> str:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute("SELECT summary FROM chat_summaries WHERE chat_id=?", (chat_id,))
+            row = await cursor.fetchone()
+        return row[0] if row else ""
+
+    async def set_summary(self, chat_id: int, summary: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """CREATE TABLE IF NOT EXISTS chat_summaries (
+                    chat_id INTEGER PRIMARY KEY,
+                    summary TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )"""
+            )
+            await db.execute(
+                """INSERT INTO chat_summaries(chat_id,summary) VALUES (?,?)
+                ON CONFLICT(chat_id) DO UPDATE SET summary=excluded.summary,updated_at=CURRENT_TIMESTAMP""",
+                (chat_id, summary),
+            )
+            await db.commit()
+
+    async def replace_last_user_message(self, chat_id: int, content: str) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT id FROM character_messages WHERE chat_id=? AND role='user' ORDER BY id DESC LIMIT 1",
+                (chat_id,),
+            )
+            row = await cursor.fetchone()
+            if not row:
+                return False
+            await db.execute("DELETE FROM character_messages WHERE chat_id=? AND id>?", (chat_id, row[0]))
+            await db.execute("UPDATE character_messages SET content=? WHERE id=?", (content, row[0]))
+            await db.commit()
+        return True
+
+    async def remove_last_assistant_message(self, chat_id: int) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT id FROM character_messages WHERE chat_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+                (chat_id,),
+            )
+            row = await cursor.fetchone()
+            if not row:
+                return False
+            await db.execute("DELETE FROM character_messages WHERE id=?", (row[0],))
+            await db.commit()
+        return True
+
+    async def remove_last_turn(self, chat_id: int) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT id FROM character_messages WHERE chat_id=? AND role='user' ORDER BY id DESC LIMIT 1",
+                (chat_id,),
+            )
+            row = await cursor.fetchone()
+            if not row:
+                return False
+            await db.execute("DELETE FROM character_messages WHERE chat_id=? AND id>=?", (chat_id, row[0]))
+            await db.commit()
+        return True
