@@ -48,6 +48,7 @@ def main_menu_keyboard():
     builder.button(text="Create character", callback_data="menu:create")
     builder.button(text="My characters", callback_data="menu:mine")
     builder.button(text="Help", callback_data="menu:help")
+    builder.button(text="Edit my characters", callback_data="menu:mine")
     builder.button(text="Announcements", url="https://splus.ir/Fwapp")
     builder.adjust(2, 2, 1)
     return builder.as_markup()
@@ -76,6 +77,8 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
         marker = "💬 " if character.creator_id == "__fwapp_system__" else ("🔞 " if character.nsfw_enabled else "")
         label = f"{marker}{character.name} · {character.tagline[:32]}".strip(" ·")
         builder.button(text=label[:64], callback_data=f"pick:{character.id}")
+        if character.creator_id == uid and character.creator_id != "__fwapp_system__":
+            builder.button(text=f"Edit · {character.name[:24]}", callback_data=f"edit:open:{character.id}")
         if character.creator_id != "__fwapp_system__" and (owner or character.creator_id == uid):
             builder.button(text=f"Delete · {character.name[:24]}", callback_data=f"delete:ask:{character.id}")
     if page_kind:
@@ -85,6 +88,42 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
             builder.button(text="Next", callback_data=f"page:{page_kind}:{offset + 20}")
     builder.button(text="Main menu", callback_data="menu:home")
     builder.adjust(1)
+    return builder.as_markup()
+
+
+def edit_fields_keyboard(character_id: int):
+    builder = InlineKeyboardBuilder()
+    labels = [
+        ("Name", "name"), ("Short description", "tagline"),
+        ("Backstory", "description"), ("Personality", "personality"),
+        ("Scenario", "scenario"), ("Opening message", "first_message"),
+        ("18+ mode", "nsfw"), ("Visibility", "visibility"),
+    ]
+    for label, field in labels:
+        builder.button(text=label, callback_data=f"edit:field:{character_id}:{field}")
+    builder.button(text="Back to my characters", callback_data="menu:mine")
+    builder.adjust(2, 2, 2, 2, 1)
+    return builder.as_markup()
+
+
+def edit_value_keyboard(character_id: int, field: str, enabled: bool):
+    builder = InlineKeyboardBuilder()
+    if field == "nsfw":
+        builder.button(text="Turn 18+ on", callback_data=f"edit:set:{character_id}:nsfw:on")
+        builder.button(text="Turn 18+ off", callback_data=f"edit:set:{character_id}:nsfw:off")
+    elif field == "visibility":
+        builder.button(text="Make private", callback_data=f"edit:set:{character_id}:visibility:private")
+        builder.button(text="Request public", callback_data=f"edit:set:{character_id}:visibility:public")
+    builder.button(text="Back", callback_data=f"edit:open:{character_id}")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def edit_review_keyboard(request_id: int):
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Approve edit", callback_data=f"editreview:approve:{request_id}")
+    builder.button(text="Reject edit", callback_data=f"editreview:reject:{request_id}")
+    builder.adjust(2)
     return builder.as_markup()
 
 
