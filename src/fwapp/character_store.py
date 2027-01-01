@@ -304,7 +304,7 @@ class CharacterStore:
                     """SELECT c.* FROM characters c
                     JOIN character_tags t ON t.character_id=c.id
                     WHERE c.visibility='public' AND t.tag=?
-                    ORDER BY c.id DESC LIMIT ? OFFSET ?""",
+                    ORDER BY CASE WHEN c.creator_id='__fwapp_system__' THEN 0 ELSE 1 END, c.id DESC LIMIT ? OFFSET ?""",
                     (tag, limit, offset),
                 )
             elif clean_query:
@@ -314,12 +314,12 @@ class CharacterStore:
                     AND (c.name LIKE ? OR c.tagline LIKE ? OR c.description LIKE ?
                     OR EXISTS (SELECT 1 FROM character_tags t
                                WHERE t.character_id=c.id AND t.tag LIKE ?))
-                    ORDER BY c.id DESC LIMIT ? OFFSET ?""",
+                    ORDER BY CASE WHEN c.creator_id='__fwapp_system__' THEN 0 ELSE 1 END, c.id DESC LIMIT ? OFFSET ?""",
                     (pattern, pattern, pattern, pattern.lower(), limit, offset),
                 )
             else:
                 cursor = await db.execute(
-                    "SELECT * FROM characters WHERE visibility='public' ORDER BY id DESC LIMIT ? OFFSET ?",
+                    "SELECT * FROM characters WHERE visibility='public' ORDER BY CASE WHEN creator_id='__fwapp_system__' THEN 0 ELSE 1 END, id DESC LIMIT ? OFFSET ?",
                     (limit, offset),
                 )
             rows = await cursor.fetchall()
@@ -337,6 +337,9 @@ class CharacterStore:
 
     async def delete_character(self, user_id: str, character_id: int, is_admin: bool = False) -> bool:
         async with self._connect() as db:
+            protected = await db.execute("SELECT id FROM characters WHERE id=? AND creator_id='__fwapp_system__'", (character_id,))
+            if await protected.fetchone():
+                return False
             if is_admin:
                 cursor = await db.execute("SELECT id FROM characters WHERE id=?", (character_id,))
             else:
@@ -603,11 +606,16 @@ class CharacterStore:
         return (row[0],row[1]) if row else ("","")
 
     async def update_character_field(self, creator_id: str, character_id: int, field: str, value: str) -> bool:
-        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility"}
-        if field not in allowed or (field == "visibility" and value not in {"public", "private"}):
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility", "nsfw"}
+        if field not in allowed or (field == "visibility" and value not in {"public", "private"}) or (field == "nsfw" and value.lower() not in {"on", "off", "true", "false", "yes", "no", "1", "0"}):
             return False
         async with self._connect() as db:
-            if field == "visibility":
+            if field == "nsfw":
+                cursor = await db.execute(
+                    "UPDATE characters SET nsfw_enabled=? WHERE id=? AND creator_id=? AND creator_id!='__fwapp_system__'",
+                    (value.lower() in {"on", "true", "yes", "1"}, character_id, creator_id),
+                )
+            elif field == "visibility":
                 if value == "public":
                     cursor = await db.execute(
                         "UPDATE characters SET visibility='private', publication_status='pending' WHERE id=? AND creator_id=?",
