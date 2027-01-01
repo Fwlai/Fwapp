@@ -164,7 +164,7 @@ async def test_admin_can_delete_any_character_and_public_lists_are_paginated(tmp
     first_page = await store.discover(limit=21)
     second_page = await store.discover(limit=21, offset=20)
     assert [item.id for item in first_page[:20]] == list(reversed(ids))[:20]
-    assert [item.id for item in second_page[:20]] == [ids[4]]
+    assert [item.id for item in second_page[:20]] == list(reversed(ids))[-5:]
 
     assert await store.delete_character("admin-user", ids[0], is_admin=True)
     assert await store.get_character(ids[0]) is None
