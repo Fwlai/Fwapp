@@ -31,7 +31,7 @@ class _PostgresConnection:
         values = tuple(parameters or ())
         if query.lstrip().upper().startswith('SELECT'):
             return _PostgresCursor(self.connection, query, values)
-        if query.lstrip().upper().startswith('INSERT INTO CHARACTERS'):
+        if query.lstrip().upper().startswith(('INSERT INTO CHARACTERS', 'INSERT INTO CHARACTER_EDIT_REQUESTS')):
             cursor = _PostgresCursor(self.connection, query + ' RETURNING id', values)
             row = await cursor.fetchone()
             cursor.lastrowid = row['id'] if row else None
@@ -73,6 +73,8 @@ class CharacterStore:
                 await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS nsfw_enabled BOOLEAN NOT NULL DEFAULT FALSE")
                 await db.execute("ALTER TABLE character_creation_drafts ADD COLUMN IF NOT EXISTS session_token TEXT NOT NULL DEFAULT ''")
                 await db.execute("CREATE TABLE IF NOT EXISTS user_mature_access (user_id TEXT PRIMARY KEY, confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+                await db.execute("CREATE TABLE IF NOT EXISTS character_edit_sessions (user_id TEXT PRIMARY KEY, character_id BIGINT NOT NULL, field TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+                await db.execute("CREATE TABLE IF NOT EXISTS character_edit_requests (id BIGSERIAL PRIMARY KEY, character_id BIGINT NOT NULL, creator_id TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as db:
@@ -135,6 +137,20 @@ class CharacterStore:
                     session_token TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS character_edit_sessions (
+                    user_id TEXT PRIMARY KEY,
+                    character_id INTEGER NOT NULL,
+                    field TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS character_edit_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    character_id INTEGER NOT NULL,
+                    creator_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
                 CREATE TABLE IF NOT EXISTS daily_usage (
                     user_id TEXT NOT NULL,
                     usage_date TEXT NOT NULL,
@@ -149,6 +165,20 @@ class CharacterStore:
                 CREATE TABLE IF NOT EXISTS user_mature_access (
                     user_id TEXT PRIMARY KEY,
                     confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS character_edit_sessions (
+                    user_id TEXT PRIMARY KEY,
+                    character_id INTEGER NOT NULL,
+                    field TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS character_edit_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    character_id INTEGER NOT NULL,
+                    creator_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS fwapp_settings (
                     key TEXT PRIMARY KEY,
@@ -751,6 +781,88 @@ class CharacterStore:
                 (user_id, int(consent)),
             )
             await db.commit()
+
+    async def set_edit_session(self, user_id: str, character_id: int, field: str) -> None:
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO character_edit_sessions(user_id,character_id,field) VALUES (?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET character_id=excluded.character_id,
+                field=excluded.field,updated_at=CURRENT_TIMESTAMP""",
+                (user_id, character_id, field),
+            )
+            await db.commit()
+
+    async def get_edit_session(self, user_id: str):
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT character_id,field FROM character_edit_sessions WHERE user_id=?", (user_id,)
+            )
+            row = await cursor.fetchone()
+        return (int(row[0]), str(row[1])) if row else None
+
+    async def clear_edit_session(self, user_id: str) -> None:
+        async with self._connect() as db:
+            await db.execute("DELETE FROM character_edit_sessions WHERE user_id=?", (user_id,))
+            await db.commit()
+
+    async def request_character_edit(self, creator_id: str, character_id: int, field: str, value: str) -> int:
+        import json
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "nsfw"}
+        if field not in allowed:
+            raise ValueError("Unsupported edit field")
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT * FROM characters WHERE id=? AND creator_id=? AND visibility='public' AND publication_status='approved'",
+                (character_id, creator_id),
+            )
+            row = await cursor.fetchone()
+            if row:
+                pending = await db.execute(
+                    "SELECT id FROM character_edit_requests WHERE character_id=? AND status='pending' LIMIT 1",
+                    (character_id,),
+                )
+                if await pending.fetchone():
+                    raise ValueError("An edit request is already waiting for review")
+            if not row:
+                raise ValueError("Character is not an approved public character owned by this user")
+            payload = {key: row[key] for key in ("name", "tagline", "description", "personality", "scenario", "first_message", "nsfw_enabled")}
+            if field == "nsfw":
+                payload["nsfw_enabled"] = value.lower() in {"on", "true", "yes", "1"}
+            else:
+                payload[field] = value[:4000]
+            inserted = await db.execute(
+                "INSERT INTO character_edit_requests(character_id,creator_id,payload_json,status) VALUES (?,?,?,'pending')",
+                (character_id, creator_id, json.dumps(payload, ensure_ascii=False)),
+            )
+            await db.commit()
+            return int(inserted.lastrowid)
+
+    async def review_character_edit(self, request_id: int, approved: bool) -> tuple[bool, int | None]:
+        import json
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT character_id,payload_json FROM character_edit_requests WHERE id=? AND status='pending'",
+                (request_id,),
+            )
+            row = await cursor.fetchone()
+            if not row:
+                return False, None
+            character_id = int(row[0])
+            if approved:
+                payload = json.loads(row[1])
+                await db.execute(
+                    """UPDATE characters SET name=?,tagline=?,description=?,personality=?,
+                    scenario=?,first_message=?,nsfw_enabled=? WHERE id=? AND publication_status='approved' AND visibility='public'""",
+                    (payload["name"],payload["tagline"],payload["description"],payload["personality"],
+                     payload["scenario"],payload["first_message"],payload["nsfw_enabled"],character_id),
+                )
+            await db.execute(
+                "UPDATE character_edit_requests SET status=? WHERE id=? AND status='pending'",
+                ("approved" if approved else "rejected", request_id),
+            )
+            await db.commit()
+            return True, character_id
 
     async def has_mature_access(self, user_id: str) -> bool:
         async with self._connect() as db:
