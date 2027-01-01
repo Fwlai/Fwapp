@@ -12,5 +12,7 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: DATABASE_URL
+        sync: false
       - key: WAKE_GRACE_SECONDS
         value: "30"

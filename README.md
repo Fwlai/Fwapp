@@ -15,7 +15,8 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 - Automatic continuity summaries for long roleplay conversations
 - Edit latest user turn, regenerate latest character response and undo latest turn
 - Character tags, likes, reports and creator profiles
-- SQLite persistence and configurable AI endpoint/model
+- Supabase PostgreSQL persistence in hosted mode, with SQLite retained for local development
+- Configurable AI endpoint/model
 - Webhook-based wake-up for sleeping Render free web services
 - Wake gate: discard messages received during cold start and send only one welcome panel per chat
 - GitHub Actions compile and test checks
@@ -60,6 +61,7 @@ Copy `.env.example` to `.env` and set:
 
 - `SOROUSH_BOT_TOKEN`: your Soroush Plus bot token
 - `OPENROUTER_API_KEY`: your OpenRouter API key
+- `DATABASE_URL`: Supabase PostgreSQL Session Pooler connection URI for hosted mode. Keep it server-side and set it as a Render secret. Leave empty to use local SQLite.
 - `WEBHOOK_BASE_URL`: optional public base URL for non-Render webhook hosting; Render supplies `RENDER_EXTERNAL_URL` automatically
 - `WAKE_GRACE_SECONDS`: startup discard window, 30 seconds by default
 

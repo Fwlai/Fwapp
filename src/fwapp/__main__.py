@@ -41,7 +41,7 @@ def character_keyboard(characters):
 
 async def create_runtime():
     settings = load_settings()
-    store = CharacterStore(settings.database_path)
+    store = CharacterStore(settings.database_path, settings.database_url)
     await store.initialize()
 
     provider = OpenAICompatibleProvider(
