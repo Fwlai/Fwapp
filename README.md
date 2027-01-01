@@ -5,8 +5,8 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 ## Implemented
 
 - Soroush Plus bot integration with `aiosplus`
-- Groq AI integration through its OpenAI-compatible Chat Completions API
-- GPT-OSS 120B as the default Groq model, configurable through environment variables
+- OpenRouter AI integration through its OpenAI-compatible Chat Completions API
+- GPT-OSS 120B as the default OpenRouter model, configurable through environment variables
 - Public character discovery and search
 - Character creation with name, tagline, backstory, personality, scenario, first message and visibility
 - Private characters accessible only to their creator
@@ -59,11 +59,11 @@ Mira | A stranded astronaut | Raised aboard a remote orbital station | Reserved,
 Copy `.env.example` to `.env` and set:
 
 - `SOROUSH_BOT_TOKEN`: your Soroush Plus bot token
-- `GROQ_API_KEY`: your Groq API key
+- `OPENROUTER_API_KEY`: your OpenRouter API key
 - `WEBHOOK_BASE_URL`: optional public base URL for non-Render webhook hosting; Render supplies `RENDER_EXTERNAL_URL` automatically
 - `WAKE_GRACE_SECONDS`: startup discard window, 30 seconds by default
 
-The default Groq endpoint is `https://api.groq.com/openai/v1` and the default model is `openai/gpt-oss-120b`. You can override them with `AI_BASE_URL` and `AI_MODEL`. For backwards compatibility, `AI_API_KEY` is accepted if `GROQ_API_KEY` is not set.
+The default OpenRouter endpoint is `https://openrouter.ai/api/v1` and the default model is `openai/gpt-oss-120b`. You can override them with `AI_BASE_URL` and `AI_MODEL`. For backwards compatibility, `AI_API_KEY` is accepted if `OPENROUTER_API_KEY` is not set.
 
 Never commit real bot tokens or provider API keys. Use host environment variables or GitHub Actions secrets.
 
@@ -92,6 +92,6 @@ This is a substantial bot-side foundation, not a feature-identical Chai clone. S
 - Admin moderation workflow for reports
 - Rate limits, block lists, data export and account deletion
 - Persistent database storage for Render free instances (their local filesystem is ephemeral)
-- Live end-to-end verification with a real Soroush Plus bot token and Groq API key
+- Live end-to-end verification with a real Soroush Plus bot token and OpenRouter API key
 
 Soroush Plus bot UI limits the experience compared with a native app.
