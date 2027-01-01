@@ -901,6 +901,68 @@ async def create_runtime():
         command, _, argument = text.partition(" ")
         command = command.split("@", 1)[0].lower()
         argument = argument.strip()
+        edit_session = await store.get_edit_session(uid)
+        if edit_session and text and not text.startswith("/"):
+            character_id, field = edit_session
+            character = await store.get_character(character_id) if character_id else None
+            if field in {"name", "tagline", "description", "personality", "scenario", "first_message"}:
+                if not character or character.creator_id != uid:
+                    await store.clear_edit_session(uid)
+                    await message.answer("This edit session is no longer available.", reply_markup=main_menu_keyboard())
+                    return
+                if character.visibility == "public" and character.publication_status == "approved":
+                    try:
+                        request_id = await store.request_character_edit(uid, character_id, field, text)
+                    except ValueError:
+                        await store.clear_edit_session(uid)
+                        await message.answer("Could not submit this edit.")
+                        return
+                    owner_chat_id = await store.get_owner_chat_id()
+                    destination = owner_chat_id or f"@{OWNER_USERNAME}"
+                    await bot.send_message(
+                        chat_id=destination,
+                        text=(
+                            "Public character edit approval request\\n\\n"
+                            f"Character: {character.name} (ID {character.id})\\n"
+                            f"Creator: {uid}\\nField: {field}\\nProposed value:\\n{text}"
+                        ),
+                        reply_markup=edit_review_keyboard(request_id),
+                    )
+                    await message.answer("Edit request sent to @felai. The public character remains unchanged until approval.", reply_markup=main_menu_keyboard())
+                else:
+                    changed = await store.update_character_field(uid, character_id, field, text)
+                    await message.answer("Character updated." if changed else "Could not update character.", reply_markup=edit_fields_keyboard(character_id))
+                await store.clear_edit_session(uid)
+                return
+            if field == "tags" and character and character.creator_id == uid:
+                await store.set_tags(character_id, text.split(","))
+                await store.clear_edit_session(uid)
+                await message.answer("Tags saved.", reply_markup=edit_fields_keyboard(character_id))
+                return
+            if field == "persona":
+                await store.set_persona(uid, text[:2000])
+                await store.clear_edit_session(uid)
+                await message.answer("Your persona was saved.", reply_markup=main_menu_keyboard())
+                return
+            if field == "memory":
+                active_id = await store.get_active_character(uid)
+                if not active_id:
+                    await store.clear_edit_session(uid)
+                    await message.answer("Pick a character first.", reply_markup=main_menu_keyboard())
+                    return
+                await store.add_memory(uid, active_id, text[:1000])
+                await store.clear_edit_session(uid)
+                await message.answer("Memory saved for this character.", reply_markup=main_menu_keyboard())
+                return
+            if field == "profile":
+                parts = text.split("|", 1)
+                if len(parts) != 2:
+                    await message.answer("Send display name | short bio. Or /cancel to stop.")
+                    return
+                await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
+                await store.clear_edit_session(uid)
+                await message.answer("Creator profile saved.", reply_markup=main_menu_keyboard())
+                return
         if command.startswith("/") and command not in {"/create", "/cancel"}:
             await store.delete_creation_draft(uid)
         if command.startswith("/"):
