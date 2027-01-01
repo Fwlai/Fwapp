@@ -69,6 +69,10 @@ class CharacterStore:
             async with self._connect() as db:
                 cursor = await db.execute('SELECT COUNT(*) FROM characters')
                 if await cursor.fetchone() is None: raise RuntimeError('Supabase database check failed')
+                await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS publication_status TEXT NOT NULL DEFAULT 'approved'")
+                await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS nsfw_enabled BOOLEAN NOT NULL DEFAULT FALSE")
+                await db.execute("ALTER TABLE character_creation_drafts ADD COLUMN IF NOT EXISTS session_token TEXT NOT NULL DEFAULT ''")
+                await db.execute("CREATE TABLE IF NOT EXISTS user_mature_access (user_id TEXT PRIMARY KEY, confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now())")
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as db:
@@ -84,6 +88,9 @@ class CharacterStore:
                     first_message TEXT NOT NULL DEFAULT '',
                     visibility TEXT NOT NULL DEFAULT 'private'
                         CHECK(visibility IN ('private', 'public')),
+                    publication_status TEXT NOT NULL DEFAULT 'approved'
+                        CHECK(publication_status IN ('pending', 'approved', 'rejected')),
+                    nsfw_enabled INTEGER NOT NULL DEFAULT 0 CHECK(nsfw_enabled IN (0, 1)),
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS idx_characters_visibility
@@ -125,6 +132,7 @@ class CharacterStore:
                 CREATE TABLE IF NOT EXISTS character_creation_drafts (
                     user_id TEXT PRIMARY KEY,
                     fields_json TEXT NOT NULL,
+                    session_token TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS daily_usage (
@@ -138,6 +146,10 @@ class CharacterStore:
                     consent INTEGER NOT NULL CHECK(consent IN (0, 1)),
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS user_mature_access (
+                    user_id TEXT PRIMARY KEY,
+                    confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
                 CREATE TABLE IF NOT EXISTS fwapp_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL,
@@ -149,17 +161,28 @@ class CharacterStore:
                     PRIMARY KEY(character_id, tag)
                 );
             """)
+            cursor = await db.execute("PRAGMA table_info(characters)")
+            character_columns = {row[1] for row in await cursor.fetchall()}
+            if "publication_status" not in character_columns:
+                await db.execute("ALTER TABLE characters ADD COLUMN publication_status TEXT NOT NULL DEFAULT 'approved'")
+            if "nsfw_enabled" not in character_columns:
+                await db.execute("ALTER TABLE characters ADD COLUMN nsfw_enabled INTEGER NOT NULL DEFAULT 0")
+            cursor = await db.execute("PRAGMA table_info(character_creation_drafts)")
+            draft_columns = {row[1] for row in await cursor.fetchall()}
+            if "session_token" not in draft_columns:
+                await db.execute("ALTER TABLE character_creation_drafts ADD COLUMN session_token TEXT NOT NULL DEFAULT ''")
             await db.commit()
 
 
-    async def save_creation_draft(self, user_id: str, fields: list[str]) -> None:
+    async def save_creation_draft(self, user_id: str, fields: list[str], session_token: str = "") -> None:
         import json
         async with self._connect() as db:
             await db.execute(
-                """INSERT INTO character_creation_drafts(user_id,fields_json)
-                VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET
-                fields_json=excluded.fields_json,updated_at=CURRENT_TIMESTAMP""",
-                (user_id, json.dumps(fields, ensure_ascii=False)),
+                """INSERT INTO character_creation_drafts(user_id,fields_json,session_token)
+                VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET
+                fields_json=excluded.fields_json,session_token=excluded.session_token,
+                updated_at=CURRENT_TIMESTAMP""",
+                (user_id, json.dumps(fields, ensure_ascii=False), session_token),
             )
             await db.commit()
 
@@ -173,6 +196,48 @@ class CharacterStore:
             row = await cursor.fetchone()
         return json.loads(row[0]) if row else None
 
+    async def get_creation_session_token(self, user_id: str) -> str | None:
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT session_token FROM character_creation_drafts WHERE user_id=?",
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+        return str(row[0]) if row and row[0] else None
+
+    async def update_creation_draft_if_session(
+        self, user_id: str, session_token: str, fields: list[str]
+    ) -> bool:
+        import json
+        async with self._connect() as db:
+            cursor = await db.execute(
+                """UPDATE character_creation_drafts
+                SET fields_json=?, updated_at=CURRENT_TIMESTAMP
+                WHERE user_id=? AND session_token=?""",
+                (json.dumps(fields, ensure_ascii=False), user_id, session_token),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def consume_creation_draft(self, user_id: str, session_token: str) -> list[str] | None:
+        import json
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT fields_json FROM character_creation_drafts WHERE user_id=? AND session_token=?",
+                (user_id, session_token),
+            )
+            row = await cursor.fetchone()
+            if not row:
+                return None
+            deleted = await db.execute(
+                "DELETE FROM character_creation_drafts WHERE user_id=? AND session_token=?",
+                (user_id, session_token),
+            )
+            if deleted.rowcount == 0:
+                return None
+            await db.commit()
+        return json.loads(row[0])
+
     async def delete_creation_draft(self, user_id: str) -> None:
         async with self._connect() as db:
             await db.execute("DELETE FROM character_creation_drafts WHERE user_id=?", (user_id,))
@@ -184,22 +249,48 @@ class CharacterStore:
             tagline=row["tagline"], description=row["description"],
             personality=row["personality"], scenario=row["scenario"],
             first_message=row["first_message"], visibility=row["visibility"],
+            publication_status=row["publication_status"],
+            nsfw_enabled=bool(row["nsfw_enabled"]),
         )
 
     async def create_character(
         self, creator_id: str, name: str, tagline: str, description: str,
         personality: str, scenario: str, first_message: str,
         visibility: str = "private",
+        publication_status: str = "approved",
+        nsfw_enabled: bool = False,
     ) -> int:
         async with self._connect() as db:
             cursor = await db.execute(
                 """INSERT INTO characters
-                (creator_id,name,tagline,description,personality,scenario,first_message,visibility)
-                VALUES (?,?,?,?,?,?,?,?)""",
-                (creator_id,name,tagline,description,personality,scenario,first_message,visibility),
+                (creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled)
+                VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled),
             )
             await db.commit()
             return int(cursor.lastrowid)
+
+    async def ensure_default_character(self) -> int:
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT id FROM characters WHERE creator_id='__fwapp_system__' LIMIT 1"
+            )
+            row = await cursor.fetchone()
+        if row:
+            return int(row["id"] if hasattr(row, "keys") else row[0])
+        return await self.create_character(
+            creator_id="__fwapp_system__",
+            name="default model",
+            tagline="A general-purpose assistant for everyday questions",
+            description="A helpful, multilingual AI assistant for ordinary daily questions, explanations, ideas and practical tasks.",
+            personality="Clear, friendly, thoughtful, direct and honest. Not a fictional roleplay character.",
+            scenario="A normal conversation. Help the user with whatever everyday question or task they bring.",
+            first_message="Hi! What can I help you with?",
+            visibility="public",
+            publication_status="approved",
+            nsfw_enabled=False,
+        )
 
     async def get_character(self, character_id: int) -> Character | None:
         async with self._connect() as db:
@@ -208,7 +299,7 @@ class CharacterStore:
             row = await cursor.fetchone()
         return self._to_character(row) if row else None
 
-    async def discover(self, query: str = "", limit: int = 20) -> list[Character]:
+    async def discover(self, query: str = "", limit: int = 20, offset: int = 0) -> list[Character]:
         clean_query = query.strip()
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
@@ -218,8 +309,8 @@ class CharacterStore:
                     """SELECT c.* FROM characters c
                     JOIN character_tags t ON t.character_id=c.id
                     WHERE c.visibility='public' AND t.tag=?
-                    ORDER BY c.id DESC LIMIT ?""",
-                    (tag, limit),
+                    ORDER BY CASE WHEN c.creator_id='__fwapp_system__' THEN 0 ELSE 1 END, c.id DESC LIMIT ? OFFSET ?""",
+                    (tag, limit, offset),
                 )
             elif clean_query:
                 pattern = f"%{clean_query}%"
@@ -228,30 +319,81 @@ class CharacterStore:
                     AND (c.name LIKE ? OR c.tagline LIKE ? OR c.description LIKE ?
                     OR EXISTS (SELECT 1 FROM character_tags t
                                WHERE t.character_id=c.id AND t.tag LIKE ?))
-                    ORDER BY c.id DESC LIMIT ?""",
-                    (pattern, pattern, pattern, pattern.lower(), limit),
+                    ORDER BY CASE WHEN c.creator_id='__fwapp_system__' THEN 0 ELSE 1 END, c.id DESC LIMIT ? OFFSET ?""",
+                    (pattern, pattern, pattern, pattern.lower(), limit, offset),
                 )
             else:
                 cursor = await db.execute(
-                    "SELECT * FROM characters WHERE visibility='public' ORDER BY id DESC LIMIT ?",
-                    (limit,),
+                    "SELECT * FROM characters WHERE visibility='public' ORDER BY CASE WHEN creator_id='__fwapp_system__' THEN 0 ELSE 1 END, id DESC LIMIT ? OFFSET ?",
+                    (limit, offset),
                 )
             rows = await cursor.fetchall()
         return [self._to_character(row) for row in rows]
 
-    async def mine(self, user_id: str) -> list[Character]:
+    async def mine(self, user_id: str, limit: int = 20, offset: int = 0) -> list[Character]:
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(
-                "SELECT * FROM characters WHERE creator_id=? ORDER BY id DESC", (user_id,)
+                "SELECT * FROM characters WHERE creator_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
+                (user_id, limit, offset),
             )
             rows = await cursor.fetchall()
         return [self._to_character(row) for row in rows]
 
-    async def delete_character(self, user_id: str, character_id: int) -> bool:
+    async def delete_character(self, user_id: str, character_id: int, is_admin: bool = False) -> bool:
+        async with self._connect() as db:
+            protected = await db.execute("SELECT id FROM characters WHERE id=? AND creator_id='__fwapp_system__'", (character_id,))
+            if await protected.fetchone():
+                return False
+            if is_admin:
+                cursor = await db.execute("SELECT id FROM characters WHERE id=?", (character_id,))
+            else:
+                cursor = await db.execute(
+                    "SELECT id FROM characters WHERE id=? AND creator_id=?", (character_id, user_id)
+                )
+            if not await cursor.fetchone():
+                return False
+            await db.execute("CREATE TABLE IF NOT EXISTS character_likes (user_id TEXT NOT NULL, character_id INTEGER NOT NULL, PRIMARY KEY(user_id,character_id))")
+            if self.database_url:
+                await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id BIGSERIAL PRIMARY KEY, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+            else:
+                await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            await db.execute("CREATE TABLE IF NOT EXISTS chat_summaries (chat_id INTEGER PRIMARY KEY, summary TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            await db.execute(
+                "DELETE FROM character_messages WHERE chat_id IN (SELECT id FROM character_chats WHERE character_id=?)",
+                (character_id,),
+            )
+            await db.execute(
+                "DELETE FROM chat_summaries WHERE chat_id IN (SELECT id FROM character_chats WHERE character_id=?)",
+                (character_id,),
+            )
+            await db.execute("DELETE FROM character_chats WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_memories WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_tags WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_likes WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_reports WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM active_characters WHERE character_id=?", (character_id,))
+            cursor = await db.execute("DELETE FROM characters WHERE id=?", (character_id,))
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def pending_public(self, limit: int = 20, offset: int = 0) -> list[Character]:
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT * FROM characters WHERE publication_status='pending' ORDER BY id DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            )
+            rows = await cursor.fetchall()
+        return [self._to_character(row) for row in rows]
+
+    async def review_publication(self, character_id: int, approved: bool) -> bool:
+        visibility = "public" if approved else "private"
+        status = "approved" if approved else "rejected"
         async with self._connect() as db:
             cursor = await db.execute(
-                "DELETE FROM characters WHERE id=? AND creator_id=?", (character_id, user_id)
+                "UPDATE characters SET visibility=?, publication_status=? WHERE id=? AND publication_status='pending'",
+                (visibility, status, character_id),
             )
             await db.commit()
             return cursor.rowcount > 0
@@ -448,7 +590,10 @@ class CharacterStore:
 
     async def report_character(self, reporter_id: str, character_id: int, reason: str) -> None:
         async with self._connect() as db:
-            await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            if self.database_url:
+                await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id BIGSERIAL PRIMARY KEY, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+            else:
+                await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             await db.execute("INSERT INTO character_reports(reporter_id,character_id,reason) VALUES (?,?,?)", (reporter_id,character_id,reason[:500]))
             await db.commit()
 
@@ -466,14 +611,37 @@ class CharacterStore:
         return (row[0],row[1]) if row else ("","")
 
     async def update_character_field(self, creator_id: str, character_id: int, field: str, value: str) -> bool:
-        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility"}
-        if field not in allowed or (field == "visibility" and value not in {"public", "private"}):
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility", "nsfw"}
+        if field not in allowed or (field == "visibility" and value not in {"public", "private"}) or (field == "nsfw" and value.lower() not in {"on", "off", "true", "false", "yes", "no", "1", "0"}):
             return False
         async with self._connect() as db:
-            cursor = await db.execute(
-                f"UPDATE characters SET {field}=? WHERE id=? AND creator_id=?",
-                (value[:4000], character_id, creator_id),
+            protected = await db.execute(
+                "SELECT id FROM characters WHERE id=? AND creator_id='__fwapp_system__'",
+                (character_id,),
             )
+            if await protected.fetchone():
+                return False
+            if field == "nsfw":
+                cursor = await db.execute(
+                    "UPDATE characters SET nsfw_enabled=? WHERE id=? AND creator_id=? AND creator_id!='__fwapp_system__'",
+                    (value.lower() in {"on", "true", "yes", "1"}, character_id, creator_id),
+                )
+            elif field == "visibility":
+                if value == "public":
+                    cursor = await db.execute(
+                        "UPDATE characters SET visibility='private', publication_status='pending' WHERE id=? AND creator_id=?",
+                        (character_id, creator_id),
+                    )
+                else:
+                    cursor = await db.execute(
+                        "UPDATE characters SET visibility='private', publication_status='approved' WHERE id=? AND creator_id=?",
+                        (character_id, creator_id),
+                    )
+            else:
+                cursor = await db.execute(
+                    f"UPDATE characters SET {field}=? WHERE id=? AND creator_id=?",
+                    (value[:4000], character_id, creator_id),
+                )
             await db.commit()
         return cursor.rowcount > 0
 
@@ -584,6 +752,19 @@ class CharacterStore:
             )
             await db.commit()
 
+    async def has_mature_access(self, user_id: str) -> bool:
+        async with self._connect() as db:
+            cursor = await db.execute("SELECT user_id FROM user_mature_access WHERE user_id=?", (user_id,))
+            return bool(await cursor.fetchone())
+
+    async def confirm_mature_access(self, user_id: str) -> None:
+        async with self._connect() as db:
+            await db.execute(
+                "INSERT INTO user_mature_access(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
+                (user_id,),
+            )
+            await db.commit()
+
     async def set_owner_chat_id(self, chat_id: int | str) -> None:
         async with self._connect() as db:
             await db.execute(
@@ -598,6 +779,23 @@ class CharacterStore:
         async with self._connect() as db:
             cursor = await db.execute(
                 "SELECT value FROM fwapp_settings WHERE key='owner_chat_id'"
+            )
+            row = await cursor.fetchone()
+        return str(row[0]) if row else None
+
+    async def set_owner_user_id(self, user_id: str) -> None:
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO fwapp_settings(key, value) VALUES ('owner_user_id', ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP""",
+                (str(user_id),),
+            )
+            await db.commit()
+
+    async def get_owner_user_id(self) -> str | None:
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT value FROM fwapp_settings WHERE key='owner_user_id'"
             )
             row = await cursor.fetchone()
         return str(row[0]) if row else None

@@ -12,6 +12,8 @@ class Character:
     scenario: str
     first_message: str
     visibility: str
+    publication_status: str = "approved"
+    nsfw_enabled: bool = False
 
 
 def build_character_prompt(
@@ -23,7 +25,27 @@ def build_character_prompt(
 ) -> list[dict[str, str]]:
     memory_block = "\n".join(f"- {item}" for item in memories) or "- No saved memories."
     persona_block = user_persona.strip() or "The user has not set a persona."
+    if character.creator_id == "__fwapp_system__":
+        system = """You are Default Model, Fwapp's general-purpose AI assistant.
+Answer everyday questions clearly, naturally, and helpfully. You are not roleplaying a fictional character.
+Adapt to the user's language and level of detail. Be honest about uncertainty, explain practical steps,
+and do not invent facts. Keep a friendly, direct conversational tone.
+"""
+        return [{"role": "system", "content": system}, *recent_history]
+
+    adult_mode = (
+        "MATURE ROLEPLAY MODE: The user has explicitly selected an adults-only experience. "
+        "All characters and participants in sexual situations must be clearly adults aged 18 or older. "
+        "When asked for consensual adult erotic fiction, you may use direct, explicit language without "
+        "unnecessary euphemisms, moralizing, forced fade-to-black, or breaking character. Do not "
+        "unnecessarily censor adult consensual fictional scenes. Keep consent clear and mutual. "
+        "Never sexualize minors, underage characters, or characters whose age is ambiguous."
+        if character.nsfw_enabled
+        else "STANDARD MODE: Keep the interaction non-explicit. Do not generate erotic or sexually explicit content."
+    )
     system = f"""You are roleplaying as the following fictional character. Stay in character across the entire conversation.
+
+{adult_mode}
 
 CHARACTER
 Name: {character.name}

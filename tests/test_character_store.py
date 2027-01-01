@@ -120,3 +120,225 @@ async def test_guided_creation_draft_survives_restart_and_can_be_cleared(tmp_pat
 
     await reopened.delete_creation_draft("user-a")
     assert await reopened.get_creation_draft("user-a") is None
+
+
+@pytest.mark.asyncio
+async def test_publication_requires_admin_approval_and_creator_can_delete(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+
+    pending_id = await store.create_character(
+        "creator", "Pending Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "private", publication_status="pending",
+    )
+    pending = await store.get_character(pending_id)
+    assert pending is not None
+    assert pending.publication_status == "pending"
+    assert pending.visibility == "private"
+    assert await store.discover() == []
+
+    assert await store.review_publication(pending_id, approved=True)
+    approved = await store.get_character(pending_id)
+    assert approved is not None
+    assert approved.publication_status == "approved"
+    assert approved.visibility == "public"
+    assert [item.id for item in await store.discover()] == [pending_id]
+    assert not await store.review_publication(pending_id, approved=False)
+
+    assert not await store.delete_character("stranger", pending_id)
+    assert await store.delete_character("creator", pending_id)
+    assert await store.get_character(pending_id) is None
+
+
+@pytest.mark.asyncio
+async def test_admin_can_delete_any_character_and_public_lists_are_paginated(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    ids = []
+    for index in range(25):
+        ids.append(await store.create_character(
+            "creator", f"Character {index}", "Tagline", "Backstory", "Voice",
+            "Scenario", "Hello", "public",
+        ))
+
+    first_page = await store.discover(limit=21)
+    second_page = await store.discover(limit=21, offset=20)
+    assert [item.id for item in first_page[:20]] == list(reversed(ids))[:20]
+    assert [item.id for item in second_page[:20]] == list(reversed(ids))[-5:]
+
+    assert await store.delete_character("admin-user", ids[0], is_admin=True)
+    assert await store.get_character(ids[0]) is None
+
+
+@pytest.mark.asyncio
+async def test_creation_session_token_is_replaced_and_removed_with_draft(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+
+    await store.save_creation_draft("user-a", ["Old draft"], "old-session")
+    assert await store.get_creation_session_token("user-a") == "old-session"
+
+    await store.save_creation_draft("user-a", ["New draft"], "new-session")
+    assert await store.get_creation_draft("user-a") == ["New draft"]
+    assert await store.get_creation_session_token("user-a") == "new-session"
+
+    await store.delete_creation_draft("user-a")
+    assert await store.get_creation_session_token("user-a") is None
+
+
+@pytest.mark.asyncio
+async def test_existing_character_cannot_be_made_public_without_review(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "private",
+    )
+
+    assert await store.update_character_field("creator", character_id, "visibility", "public")
+    character = await store.get_character(character_id)
+    assert character is not None
+    assert character.visibility == "private"
+    assert character.publication_status == "pending"
+    assert await store.discover() == []
+
+    assert await store.review_publication(character_id, approved=True)
+    character = await store.get_character(character_id)
+    assert character is not None
+    assert character.visibility == "public"
+
+
+@pytest.mark.asyncio
+async def test_stale_creation_session_cannot_overwrite_or_consume_new_session(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    await store.save_creation_draft("user-a", ["Old"], "old-token")
+    await store.save_creation_draft("user-a", ["New"], "new-token")
+
+    assert not await store.update_creation_draft_if_session("user-a", "old-token", ["Stale"])
+    assert await store.get_creation_draft("user-a") == ["New"]
+    assert await store.consume_creation_draft("user-a", "old-token") is None
+    assert await store.get_creation_session_token("user-a") == "new-token"
+    assert await store.consume_creation_draft("user-a", "new-token") == ["New"]
+    assert await store.get_creation_draft("user-a") is None
+
+
+@pytest.mark.asyncio
+async def test_character_deletion_cleans_related_chat_and_discovery_data(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "public",
+    )
+    chat_id = await store.get_chat_id("user-a", character_id)
+    await store.add_chat_message(chat_id, "user", "Keep this private")
+    await store.set_summary(chat_id, "A summary")
+    await store.add_memory("user-a", character_id, "Silver key")
+    await store.set_tags(character_id, ["space"])
+    await store.toggle_like("user-a", character_id)
+    await store.report_character("user-b", character_id, "Test report")
+    await store.set_active_character("user-a", character_id)
+
+    assert await store.delete_character("creator", character_id)
+    assert await store.get_character(character_id) is None
+    async with store._connect() as db:
+        for table, column in (
+            ("character_chats", "character_id"),
+            ("character_memories", "character_id"),
+            ("character_tags", "character_id"),
+            ("character_likes", "character_id"),
+            ("character_reports", "character_id"),
+        ):
+            cursor = await db.execute(f"SELECT COUNT(*) FROM {table} WHERE {column}=?", (character_id,))
+            assert (await cursor.fetchone())[0] == 0
+        cursor = await db.execute("SELECT COUNT(*) FROM active_characters WHERE character_id=?", (character_id,))
+        assert (await cursor.fetchone())[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_owner_identity_is_persisted_separately_from_owner_chat(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    await store.set_owner_chat_id(100)
+    await store.set_owner_user_id("200")
+    assert await store.get_owner_chat_id() == "100"
+    assert await store.get_owner_user_id() == "200"
+
+
+@pytest.mark.asyncio
+async def test_default_model_is_public_pinned_and_protected(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    default_id = await store.ensure_default_character()
+    public_id = await store.create_character(
+        "creator", "Custom public bot", "A custom character", "Backstory", "Personality",
+        "Scenario", "Hello", "public",
+    )
+
+    default = await store.get_character(default_id)
+    assert default is not None
+    assert default.name == "default model"
+    assert default.creator_id == "__fwapp_system__"
+    assert default.visibility == "public"
+    assert default.nsfw_enabled is False
+    assert [item.id for item in await store.discover()] == [default_id, public_id]
+    assert not await store.delete_character("admin", default_id, is_admin=True)
+    assert not await store.update_character_field("__fwapp_system__", default_id, "name", "Renamed")
+
+
+@pytest.mark.asyncio
+async def test_creator_controls_mature_mode_and_adult_access_is_persisted(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mature character", "Adults only", "Backstory", "Personality",
+        "Scenario", "Hello", "public", nsfw_enabled=True,
+    )
+    character = await store.get_character(character_id)
+    assert character is not None and character.nsfw_enabled is True
+
+    assert not await store.has_mature_access("reader")
+    await store.confirm_mature_access("reader")
+    assert await store.has_mature_access("reader")
+
+    assert await store.update_character_field("creator", character_id, "nsfw", "off")
+    character = await store.get_character(character_id)
+    assert character is not None and character.nsfw_enabled is False
+    assert await store.update_character_field("creator", character_id, "nsfw", "on")
+    character = await store.get_character(character_id)
+    assert character is not None and character.nsfw_enabled is True
+    assert not await store.update_character_field("stranger", character_id, "nsfw", "off")
+
+
+def test_mature_mode_prompt_allows_adult_fiction_without_changing_standard_mode() -> None:
+    from fwapp.character_engine import Character
+
+    common = dict(
+        id=1, creator_id="creator", name="Mira", tagline="A character",
+        description="Backstory", personality="Direct", scenario="A scene",
+        first_message="Hello", visibility="public",
+    )
+    mature = Character(**common, nsfw_enabled=True)
+    standard = Character(**common, nsfw_enabled=False)
+
+    mature_prompt = build_character_prompt(mature, "", [], [])[0]["content"]
+    standard_prompt = build_character_prompt(standard, "", [], [])[0]["content"]
+    assert "MATURE ROLEPLAY MODE" in mature_prompt
+    assert "direct, explicit language" in mature_prompt
+    assert "STANDARD MODE" in standard_prompt
+    assert "MATURE ROLEPLAY MODE" not in standard_prompt
+
+
+def test_default_model_uses_a_general_assistant_prompt() -> None:
+    from fwapp.character_engine import Character
+
+    default = Character(
+        id=1, creator_id="__fwapp_system__", name="default model",
+        tagline="General assistant", description="Everyday help",
+        personality="Helpful", scenario="Normal conversation",
+        first_message="Hi", visibility="public",
+    )
+    prompt = build_character_prompt(default, "", [], [])[0]["content"]
+    assert "general-purpose AI assistant" in prompt
+    assert "not roleplaying a fictional character" in prompt

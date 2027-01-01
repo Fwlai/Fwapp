@@ -7,8 +7,9 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 - Soroush Plus bot integration with `aiosplus`
 - Groq AI integration through its OpenAI-compatible Chat Completions API
 - GPT-OSS 120B as the default Groq model, configurable through environment variables
-- Public character discovery and search
-- Character creation with name, tagline, backstory, personality, scenario, first message and visibility
+- Public character discovery and search, with a built-in `default model` general-purpose assistant pinned first
+- Character creation with name, tagline, backstory, personality, scenario, first message, visibility and an optional mature-mode setting
+- Creator-controlled 18+ roleplay mode, with an explicit adult-access confirmation for readers
 - Private characters accessible only to their creator
 - Independent chat history for each user and character
 - User persona and explicit per-character memories
@@ -25,10 +26,11 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 
 - `/start`, `/help`
 - `/discover [query]` - find public characters
-- `/create` - create a character through a persistent, seven-step guided flow (or pass all seven fields at once)
-- `/mine` - list your characters
+- `/create` - create a character through a persistent, eight-step guided flow (or pass all seven fields at once)
+- `/mine` - list your characters, with paginated results and creator-only delete controls
+- `/admin` - review pending public character requests (only @felai)
 - `/chat <id>` - select a character
-- `/editchar <id> | <field> | <value>` - edit a character you own
+- `/editchar <id> | <field> | <value>` - edit a character you own; use `nsfw | on` or `nsfw | off` to toggle mature mode
 - `/tags <id> tag1,tag2` - set tags on your character
 - `/like <id>` - like or unlike a public character
 - `/report <id> <reason>` - report a character
@@ -40,13 +42,13 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 - `/regenerate` - regenerate the latest character reply
 - `/undo` - remove the latest user turn and reply
 - `/reset` - clear the active chat history and its continuity summary
-- `/delete <id>` - delete a character you created\n- `/terms` - read the Terms of Service\n- `/usage` - check today's AI chat message count
+- `/delete <id>` - delete a character you created (or any character as @felai)\n- `/terms` - read the Terms of Service\n- `/usage` - check today's AI chat message count
 - `/cancel` - cancel an in-progress guided character creation
 
-Guided creation asks for each field in order and saves progress between messages, so the flow can survive a bot restart. You can cancel it with `/cancel`. For faster creation, the one-message format is still supported and uses seven pipe-separated fields:
+Guided creation asks for each field in order and saves progress between messages, then asks whether mature 18+ roleplay should be enabled. `default model` is a built-in public assistant for ordinary everyday questions. Mature mode permits the model to write consensual adult fictional roleplay in direct language; it is restricted to users who confirm they are 18 or older. Provider-level model and API safeguards may still apply. Starting another menu action or selecting a character cancels the active creation flow; stale inline buttons cannot finish a replaced session. Public characters remain private while pending and are sent to @felai for approval before appearing in discovery. Only the character creator or @felai can delete a character. You can cancel creation with `/cancel`. For faster creation, the one-message format is still supported and uses seven pipe-separated fields:
 
 ```text
-Name | Short description | Backstory | Personality and voice | Current scenario | First message | public or private
+Name | Short description | Backstory | Personality and voice | Current scenario | First message | public or private | optional: nsfw
 ```
 
 Example:
