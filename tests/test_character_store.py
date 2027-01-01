@@ -422,3 +422,21 @@ async def test_rejected_public_character_edit_does_not_change_character(tmp_path
     assert changed is True
     character = await store.get_character(character_id)
     assert character is not None and character.tagline == "Tagline"
+
+
+@pytest.mark.asyncio
+async def test_public_character_tag_edits_also_require_admin_approval(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Tagline", "Backstory", "Personality",
+        "Scenario", "Hello", "public", publication_status="approved",
+    )
+    await store.set_tags(character_id, ["old"])
+
+    request_id = await store.request_character_edit("creator", character_id, "tags", "new, featured")
+    assert await store.tags(character_id) == ["old"]
+
+    changed, _ = await store.review_character_edit(request_id, approved=True)
+    assert changed
+    assert await store.tags(character_id) == ["featured", "new"]
