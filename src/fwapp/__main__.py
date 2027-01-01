@@ -259,6 +259,66 @@ async def main() -> None:
                 await message.answer(answer)
                 return
 
+            if command == "/tags":
+                parts = argument.split(maxsplit=1)
+                if len(parts) != 2 or not parts[0].isdigit():
+                    await message.answer("فرمت: /tags شناسه tag1,tag2")
+                    return
+                character = await store.get_character(int(parts[0]))
+                if not character or character.creator_id != uid:
+                    await message.answer("فقط سازنده می‌تواند برچسب‌ها را تغییر دهد.")
+                    return
+                await store.set_tags(character.id, parts[1].split(","))
+                await message.answer("برچسب‌ها ذخیره شدند.")
+                return
+
+            if command == "/like":
+                if not argument.isdigit():
+                    await message.answer("فرمت: /like شناسه")
+                    return
+                character = await store.get_character(int(argument))
+                if not character or (character.visibility == "private" and character.creator_id != uid):
+                    await message.answer("شخصیت پیدا نشد.")
+                    return
+                liked = await store.toggle_like(uid, character.id)
+                count = await store.like_count(character.id)
+                await message.answer(("پسندیده شد." if liked else "پسند حذف شد.") + f" تعداد: {count}")
+                return
+
+            if command == "/report":
+                parts = argument.split(maxsplit=1)
+                if len(parts) != 2 or not parts[0].isdigit():
+                    await message.answer("فرمت: /report شناسه دلیل")
+                    return
+                await store.report_character(uid, int(parts[0]), parts[1])
+                await message.answer("گزارش ثبت شد.")
+                return
+
+            if command == "/profile":
+                if not argument:
+                    name, bio = await store.creator_profile(uid)
+                    await message.answer(f"نام: {name or 'تنظیم نشده'}\nدرباره: {bio or 'تنظیم نشده'}")
+                    return
+                parts = argument.split("|", 1)
+                if len(parts) != 2:
+                    await message.answer("فرمت: /profile نام نمایشی | درباره من")
+                    return
+                await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
+                await message.answer("پروفایل ذخیره شد.")
+                return
+
+            if command == "/creator":
+                if not argument.isdigit():
+                    await message.answer("فرمت: /creator شناسه شخصیت")
+                    return
+                character = await store.get_character(int(argument))
+                if not character:
+                    await message.answer("شخصیت پیدا نشد.")
+                    return
+                name, bio = await store.creator_profile(character.creator_id)
+                await message.answer(f"سازنده: {name or 'کاربر'}\n{bio or 'بدون توضیحات'}")
+                return
+
             if command == "/delete":
                 if not argument.isdigit():
                     await message.answer("شناسه شخصیت خودت را وارد کن: /delete 12")
