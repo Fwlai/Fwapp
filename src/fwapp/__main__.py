@@ -469,10 +469,12 @@ async def create_runtime():
             await callback.answer("This creation session was cancelled or replaced", show_alert=True)
             return
         if len(parts) == 4 and parts[1] == "visibility" and parts[2] in {"public", "private"}:
+            next_token = uuid4().hex[:12]
+            await store.save_creation_draft(uid, draft, next_token)
             await callback.answer()
             await callback.message.answer(
                 "Allow mature 18+ roleplay for this character?",
-                reply_markup=nsfw_keyboard(parts[2], current_token),
+                reply_markup=nsfw_keyboard(parts[2], next_token),
             )
             return
         if len(parts) == 5 and parts[1] == "finish" and parts[2] in {"public", "private"} and parts[3] in {"on", "off"}:
@@ -954,9 +956,11 @@ async def create_runtime():
                 return
             visibility = text.lower()
             if visibility in {"public", "private"}:
+                next_token = uuid4().hex[:12]
+                await store.save_creation_draft(uid, draft, next_token)
                 await message.answer(
                     "Allow mature 18+ roleplay for this character?",
-                    reply_markup=nsfw_keyboard(visibility, session_token),
+                    reply_markup=nsfw_keyboard(visibility, next_token),
                 )
             else:
                 await message.answer(
