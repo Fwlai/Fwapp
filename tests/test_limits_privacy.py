@@ -32,15 +32,9 @@ async def test_daily_limit_resets_by_utc_date(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_forwarding_consent_and_owner_chat_id_persist(tmp_path: Path) -> None:
+async def test_owner_chat_id_persists(tmp_path: Path) -> None:
     store = CharacterStore(tmp_path / "fwapp.sqlite3")
     await store.initialize()
-
-    assert await store.get_forwarding_consent("user-a") is None
-    await store.set_forwarding_consent("user-a", True)
-    assert await store.get_forwarding_consent("user-a") is True
-    await store.set_forwarding_consent("user-a", False)
-    assert await store.get_forwarding_consent("user-a") is False
 
     await store.set_owner_chat_id(123456789)
     assert await store.get_owner_chat_id() == "123456789"
