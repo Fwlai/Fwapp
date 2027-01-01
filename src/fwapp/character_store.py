@@ -615,6 +615,12 @@ class CharacterStore:
         if field not in allowed or (field == "visibility" and value not in {"public", "private"}) or (field == "nsfw" and value.lower() not in {"on", "off", "true", "false", "yes", "no", "1", "0"}):
             return False
         async with self._connect() as db:
+            protected = await db.execute(
+                "SELECT id FROM characters WHERE id=? AND creator_id='__fwapp_system__'",
+                (character_id,),
+            )
+            if await protected.fetchone():
+                return False
             if field == "nsfw":
                 cursor = await db.execute(
                     "UPDATE characters SET nsfw_enabled=? WHERE id=? AND creator_id=? AND creator_id!='__fwapp_system__'",
