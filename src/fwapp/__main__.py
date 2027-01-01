@@ -47,8 +47,9 @@ def main_menu_keyboard():
     builder.button(text="Discover", callback_data="menu:discover")
     builder.button(text="Create character", callback_data="menu:create")
     builder.button(text="My characters", callback_data="menu:mine")
-    builder.button(text="Help", callback_data="menu:help")
+    builder.button(text="Chat tools", callback_data="menu:tools")
     builder.button(text="Edit my characters", callback_data="menu:mine")
+    builder.button(text="Help", callback_data="menu:help")
     builder.button(text="Announcements", url="https://splus.ir/Fwapp")
     builder.adjust(2, 2, 1)
     return builder.as_markup()
@@ -87,6 +88,27 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
         if has_next:
             builder.button(text="Next", callback_data=f"page:{page_kind}:{offset + 20}")
     builder.button(text="Main menu", callback_data="menu:home")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def tools_keyboard():
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Undo last turn", callback_data="tool:undo")
+    builder.button(text="Regenerate reply", callback_data="tool:regenerate")
+    builder.button(text="Saved memories", callback_data="tool:memory")
+    builder.button(text="Save a memory", callback_data="tool:remember")
+    builder.button(text="Set my persona", callback_data="tool:persona")
+    builder.button(text="Clear chat history", callback_data="tool:reset")
+    builder.button(text="Main menu", callback_data="menu:home")
+    builder.adjust(2, 2, 2, 1)
+    return builder.as_markup()
+
+
+def reset_confirmation_keyboard():
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Confirm clear history", callback_data="tool:reset-confirm")
+    builder.button(text="Cancel", callback_data="menu:tools")
     builder.adjust(1)
     return builder.as_markup()
 
@@ -388,6 +410,8 @@ async def create_runtime():
                     "Your characters\n\n" + details,
                     reply_markup=character_keyboard(characters, uid, owner, "mine", 0, has_next),
                 )
+        elif action == "tools":
+            await callback.message.answer("Chat tools", reply_markup=tools_keyboard())
         elif action == "help":
             await callback.message.answer(help_text(), reply_markup=main_menu_keyboard())
 
@@ -429,6 +453,79 @@ async def create_runtime():
                 else character_keyboard(characters, uid, owner, kind, offset, has_next)
             ),
         )
+
+    @dispatcher.callback_query(F.data.startswith("tool:"))
+    async def chat_tools_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        action = callback.data.split(":", 1)[1]
+        await store.clear_edit_session(uid)
+        active_id = await store.get_active_character(uid)
+        if not active_id:
+            await callback.answer("Pick a character first", show_alert=True)
+            return
+        character = await store.get_character(active_id)
+        if not character:
+            await callback.answer("Active character not found", show_alert=True)
+            return
+        if character.nsfw_enabled and not await store.has_mature_access(uid):
+            await callback.answer()
+            await callback.message.answer(
+                "This character is for adults only. Confirm that you are 18 or older to continue.",
+                reply_markup=adult_access_keyboard(character.id),
+            )
+            return
+        chat_id = await store.get_chat_id(uid, active_id)
+        if action == "memory":
+            memories = await store.memories(uid, active_id)
+            await callback.answer()
+            await callback.message.answer(
+                "Saved memories\n" + ("\n".join(f"• {item}" for item in memories) if memories else "No memories yet"),
+                reply_markup=tools_keyboard(),
+            )
+            return
+        if action in {"remember", "persona"}:
+            await store.set_edit_session(uid, active_id, f"user:{action}")
+            await callback.answer()
+            await callback.message.answer(
+                "Send the memory you want to save." if action == "remember" else "Send your persona text."
+            )
+            return
+        if action == "reset":
+            await callback.answer()
+            await callback.message.answer(
+                "Clear this character's chat history? Saved memories will stay.",
+                reply_markup=reset_confirmation_keyboard(),
+            )
+            return
+        if action == "reset-confirm":
+            await store.reset_chat(chat_id)
+            await callback.answer("Chat history cleared")
+            await callback.message.answer("Chat history cleared. Saved memories remain.", reply_markup=tools_keyboard())
+            return
+        if action == "undo":
+            changed = await store.remove_last_turn(chat_id)
+            await callback.answer("Done" if changed else "Nothing to undo")
+            await callback.message.answer("Last turn removed" if changed else "Nothing to undo", reply_markup=tools_keyboard())
+            return
+        if action == "regenerate":
+            changed = await store.remove_last_assistant_message(chat_id)
+            if not changed:
+                await callback.answer("Nothing to regenerate", show_alert=True)
+                return
+            try:
+                answer = await generate_reply(uid, character, chat_id)
+            except ProviderError:
+                logger.exception("AI provider request failed during button regeneration")
+                await callback.answer("AI is temporarily unavailable", show_alert=True)
+                return
+            await store.add_chat_message(chat_id, "assistant", answer)
+            await callback.answer("Regenerated")
+            await callback.message.answer(answer, reply_markup=tools_keyboard())
+            return
+        await callback.answer("Unknown action", show_alert=True)
 
     @dispatcher.callback_query(F.data.startswith("edit:"))
     async def edit_character_callback(callback: CallbackQuery) -> None:
