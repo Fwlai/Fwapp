@@ -554,7 +554,10 @@ class CharacterStore:
 
     async def report_character(self, reporter_id: str, character_id: int, reason: str) -> None:
         async with self._connect() as db:
-            await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            if self.database_url:
+                await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id BIGSERIAL PRIMARY KEY, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+            else:
+                await db.execute("CREATE TABLE IF NOT EXISTS character_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, reporter_id TEXT NOT NULL, character_id INTEGER NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             await db.execute("INSERT INTO character_reports(reporter_id,character_id,reason) VALUES (?,?,?)", (reporter_id,character_id,reason[:500]))
             await db.commit()
 
