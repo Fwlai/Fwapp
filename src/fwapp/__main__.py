@@ -133,7 +133,8 @@ async def character_list_text(characters, store: CharacterStore) -> str:
         status = " · Pending review" if character.publication_status == "pending" else ""
         if character.publication_status == "rejected":
             status = " · Not approved"
-        lines.append(f"{character.name} · {character.tagline}{suffix}{status}")
+        mature_label = " · 18+" if character.nsfw_enabled else ""
+        lines.append(f"{character.name} · {character.tagline}{mature_label}{suffix}{status}")
     return "\n".join(lines)
 
 
@@ -828,7 +829,7 @@ async def create_runtime():
                         f"Name: {character.name}\nShort description: {character.tagline}\n"
                         f"Backstory: {character.description}\nPersonality: {character.personality}\n"
                         f"Scenario: {character.scenario}\nOpening message: {character.first_message}\n\n"
-                        f"Character ID: {character.id}\nCreator ID: {uid}"
+                        f"Character ID: {character.id}\nCreator ID: {uid}\n18+ mode: {'enabled' if character.nsfw_enabled else 'disabled'}"
                     )
                     try:
                         await bot.send_message(
