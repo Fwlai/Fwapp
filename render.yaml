@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: fwapp
+    runtime: python
+    plan: free
+    buildCommand: pip install .
+    startCommand: uvicorn fwapp.web:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: SOROUSH_BOT_TOKEN
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: WAKE_GRACE_SECONDS
+        value: "30"
