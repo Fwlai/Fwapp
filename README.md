@@ -26,7 +26,8 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 - `/start`, `/help`
 - `/discover [query]` - find public characters
 - `/create` - create a character through a persistent, seven-step guided flow (or pass all seven fields at once)
-- `/mine` - list your characters
+- `/mine` - list your characters, with paginated results and creator-only delete controls
+- `/admin` - review pending public character requests (only @felai)
 - `/chat <id>` - select a character
 - `/editchar <id> | <field> | <value>` - edit a character you own
 - `/tags <id> tag1,tag2` - set tags on your character
@@ -43,7 +44,7 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 - `/delete <id>` - delete a character you created\n- `/terms` - read the Terms of Service\n- `/usage` - check today's AI chat message count
 - `/cancel` - cancel an in-progress guided character creation
 
-Guided creation asks for each field in order and saves progress between messages, so the flow can survive a bot restart. You can cancel it with `/cancel`. For faster creation, the one-message format is still supported and uses seven pipe-separated fields:
+Guided creation asks for each field in order and saves progress between messages, so the flow can survive a bot restart. Starting another menu action or selecting a character cancels the active creation flow; stale inline buttons cannot finish a replaced session. Public characters remain private while pending and are sent to @felai for approval before appearing in discovery. Only the character creator or @felai can delete a character. You can cancel creation with `/cancel`. For faster creation, the one-message format is still supported and uses seven pipe-separated fields:
 
 ```text
 Name | Short description | Backstory | Personality and voice | Current scenario | First message | public or private
