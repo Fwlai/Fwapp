@@ -1,0 +1,189 @@
+from pathlib import Path
+import aiosqlite
+
+from fwapp.character_engine import Character
+
+
+class CharacterStore:
+    def __init__(self, path: Path):
+        self.path = path
+
+    async def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        async with aiosqlite.connect(self.path) as db:
+            await db.executescript("""
+                CREATE TABLE IF NOT EXISTS characters (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    creator_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    tagline TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL,
+                    personality TEXT NOT NULL,
+                    scenario TEXT NOT NULL DEFAULT '',
+                    first_message TEXT NOT NULL DEFAULT '',
+                    visibility TEXT NOT NULL DEFAULT 'private'
+                        CHECK(visibility IN ('private', 'public')),
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS idx_characters_visibility
+                    ON characters(visibility, id);
+                CREATE TABLE IF NOT EXISTS character_chats (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    character_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, character_id),
+                    FOREIGN KEY(character_id) REFERENCES characters(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS character_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chat_id INTEGER NOT NULL,
+                    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(chat_id) REFERENCES character_chats(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_character_messages_chat
+                    ON character_messages(chat_id, id);
+                CREATE TABLE IF NOT EXISTS user_personas (
+                    user_id TEXT PRIMARY KEY,
+                    persona TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS character_memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    character_id INTEGER NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(user_id, character_id, content)
+                );
+            """)
+            await db.commit()
+
+    def _to_character(self, row) -> Character:
+        return Character(
+            id=row["id"], creator_id=row["creator_id"], name=row["name"],
+            tagline=row["tagline"], description=row["description"],
+            personality=row["personality"], scenario=row["scenario"],
+            first_message=row["first_message"], visibility=row["visibility"],
+        )
+
+    async def create_character(
+        self, creator_id: str, name: str, tagline: str, description: str,
+        personality: str, scenario: str, first_message: str,
+        visibility: str = "private",
+    ) -> int:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """INSERT INTO characters
+                (creator_id,name,tagline,description,personality,scenario,first_message,visibility)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                (creator_id,name,tagline,description,personality,scenario,first_message,visibility),
+            )
+            await db.commit()
+            return int(cursor.lastrowid)
+
+    async def get_character(self, character_id: int) -> Character | None:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute("SELECT * FROM characters WHERE id=?", (character_id,))
+            row = await cursor.fetchone()
+        return self._to_character(row) if row else None
+
+    async def discover(self, query: str = "", limit: int = 20) -> list[Character]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            pattern = f"%{query}%"
+            cursor = await db.execute(
+                """SELECT * FROM characters WHERE visibility='public'
+                AND (name LIKE ? OR tagline LIKE ? OR description LIKE ?)
+                ORDER BY id DESC LIMIT ?""",
+                (pattern, pattern, pattern, limit),
+            )
+            rows = await cursor.fetchall()
+        return [self._to_character(row) for row in rows]
+
+    async def mine(self, user_id: str) -> list[Character]:
+        async with aiosqlite.connect(self.path) as db:
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                "SELECT * FROM characters WHERE creator_id=? ORDER BY id DESC", (user_id,)
+            )
+            rows = await cursor.fetchall()
+        return [self._to_character(row) for row in rows]
+
+    async def delete_character(self, user_id: str, character_id: int) -> bool:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "DELETE FROM characters WHERE id=? AND creator_id=?", (character_id, user_id)
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def get_chat_id(self, user_id: str, character_id: int) -> int:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "INSERT OR IGNORE INTO character_chats(user_id,character_id) VALUES (?,?)",
+                (user_id, character_id),
+            )
+            cursor = await db.execute(
+                "SELECT id FROM character_chats WHERE user_id=? AND character_id=?",
+                (user_id, character_id),
+            )
+            row = await cursor.fetchone()
+            await db.commit()
+        return int(row[0])
+
+    async def add_chat_message(self, chat_id: int, role: str, content: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                "INSERT INTO character_messages(chat_id,role,content) VALUES (?,?,?)",
+                (chat_id, role, content),
+            )
+            await db.commit()
+
+    async def history(self, chat_id: int, limit: int = 24) -> list[dict[str, str]]:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """SELECT role,content FROM character_messages
+                WHERE chat_id=? ORDER BY id DESC LIMIT ?""", (chat_id, limit)
+            )
+            rows = await cursor.fetchall()
+        return [{"role": row[0], "content": row[1]} for row in reversed(rows)]
+
+    async def reset_chat(self, chat_id: int) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute("DELETE FROM character_messages WHERE chat_id=?", (chat_id,))
+            await db.commit()
+
+    async def set_persona(self, user_id: str, persona: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO user_personas(user_id,persona) VALUES (?,?)
+                ON CONFLICT(user_id) DO UPDATE SET persona=excluded.persona""",
+                (user_id, persona),
+            )
+            await db.commit()
+
+    async def get_persona(self, user_id: str) -> str:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute("SELECT persona FROM user_personas WHERE user_id=?", (user_id,))
+            row = await cursor.fetchone()
+        return row[0] if row else ""
+
+    async def add_memory(self, user_id: str, character_id: int, content: str) -> None:
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT OR IGNORE INTO character_memories(user_id,character_id,content)
+                VALUES (?,?,?)""", (user_id, character_id, content)
+            )
+            await db.commit()
+
+    async def memories(self, user_id: str, character_id: int) -> list[str]:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                """SELECT content FROM character_memories
+                WHERE user_id=? AND character_id=? ORDER BY id""", (user_id, character_id)
+            )
+            rows = await cursor.fetchall()
+        return [row[0] for row in rows]
