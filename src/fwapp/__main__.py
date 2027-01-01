@@ -973,10 +973,6 @@ async def create_runtime():
             if not character or character.creator_id != uid:
                 await message.answer("This edit session is no longer available", reply_markup=main_menu_keyboard())
                 return
-            if field == "tags":
-                await store.set_tags(character_id, text.split(","))
-                await message.answer("Character tags updated.", reply_markup=edit_fields_keyboard(character_id))
-                return
             if character.visibility == "public" and character.publication_status == "approved":
                 try:
                     request_id = await store.request_character_edit(uid, character_id, field, text)
