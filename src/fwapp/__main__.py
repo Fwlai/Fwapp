@@ -2,7 +2,7 @@ import asyncio
 import logging
 
 from aiosplus import Bot, Dispatcher, F
-from aiosplus.types import CallbackQuery, Message
+from aiosplus.types import BotCommand, CallbackQuery, Message
 from aiosplus.utils import InlineKeyboardBuilder
 
 from fwapp.character_engine import build_character_prompt
@@ -104,6 +104,20 @@ async def create_runtime():
     )
     bot = Bot(token=settings.soroush_bot_token)
     dispatcher = Dispatcher()
+    try:
+        await bot.set_my_commands(
+            [
+                BotCommand(command="start", description="Open the main menu"),
+                BotCommand(command="discover", description="Find public characters"),
+                BotCommand(command="create", description="Create a character"),
+                BotCommand(command="mine", description="Show your characters"),
+                BotCommand(command="help", description="Show all commands"),
+                BotCommand(command="usage", description="Check your daily message limit"),
+                BotCommand(command="privacy", description="Change message sharing settings"),
+            ]
+        )
+    except Exception:
+        logger.warning("Could not update the Soroush command menu", exc_info=True)
 
     async def is_owner(message: Message) -> bool:
         if username_of(message) == OWNER_USERNAME:
