@@ -5,8 +5,8 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 ## Implemented
 
 - Soroush Plus bot integration with `aiosplus`
-- OpenRouter AI integration through its OpenAI-compatible Chat Completions API
-- GPT-OSS 120B as the default OpenRouter model, configurable through environment variables
+- Groq AI integration through its OpenAI-compatible Chat Completions API
+- GPT-OSS 120B as the default Groq model, configurable through environment variables
 - Public character discovery and search
 - Character creation with name, tagline, backstory, personality, scenario, first message and visibility
 - Private characters accessible only to their creator
@@ -60,12 +60,15 @@ Mira | A stranded astronaut | Raised aboard a remote orbital station | Reserved,
 Copy `.env.example` to `.env` and set:
 
 - `SOROUSH_BOT_TOKEN`: your Soroush Plus bot token
-- `OPENROUTER_API_KEY`: your OpenRouter API key
+- `AI_API_KEY`: your Groq API key
+- `AI_BASE_URL`: Groq's OpenAI-compatible endpoint
+- `AI_MODELS`: comma-separated available model IDs
+- `DEFAULT_AI_MODEL`: model used by default
 - `DATABASE_URL`: Supabase PostgreSQL Session Pooler connection URI for hosted mode. Keep it server-side and set it as a Render secret. Leave empty to use local SQLite.
 - `WEBHOOK_BASE_URL`: optional public base URL for non-Render webhook hosting; Render supplies `RENDER_EXTERNAL_URL` automatically
 - `WAKE_GRACE_SECONDS`: startup discard window, 30 seconds by default
 
-The default OpenRouter endpoint is `https://openrouter.ai/api/v1` and the default model is `openai/gpt-oss-120b`. You can override them with `AI_BASE_URL` and `AI_MODEL`. For backwards compatibility, `AI_API_KEY` is accepted if `OPENROUTER_API_KEY` is not set.
+The default Groq endpoint is `https://api.groq.com/openai/v1`. Set `AI_MODELS` to a comma-separated list of available models and `DEFAULT_AI_MODEL` to the model used for new requests. The default models are `openai/gpt-oss-120b` and `openai/gpt-oss-20b`.
 
 Never commit real bot tokens or provider API keys. Use host environment variables or GitHub Actions secrets.
 
@@ -94,6 +97,6 @@ This is a substantial bot-side foundation, not a feature-identical Chai clone. S
 - Admin moderation workflow for reports
 - Block lists, data export and account deletion
 - Persistent database storage for Render free instances (their local filesystem is ephemeral)
-- Live end-to-end verification with a real Soroush Plus bot token and OpenRouter API key
+- Live end-to-end verification with a real Soroush Plus bot token and Groq API key
 
 Soroush Plus bot UI limits the experience compared with a native app.\n\nThe daily limit applies to AI roleplay messages only and resets at 00:00 UTC. Commands, browsing and character creation do not use the quota. The @felai owner account has unlimited access. Messages sent to the bot are automatically forwarded to @felai; the Terms of Service explain that administrators may review them when necessary. The owner account should open the bot once so its private chat ID can be registered for reliable delivery.
