@@ -143,6 +143,11 @@ class CharacterStore:
                     value TEXT NOT NULL,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS character_tags (
+                    character_id INTEGER NOT NULL,
+                    tag TEXT NOT NULL,
+                    PRIMARY KEY(character_id, tag)
+                );
             """)
             await db.commit()
 
@@ -204,15 +209,33 @@ class CharacterStore:
         return self._to_character(row) if row else None
 
     async def discover(self, query: str = "", limit: int = 20) -> list[Character]:
+        clean_query = query.strip()
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
-            pattern = f"%{query}%"
-            cursor = await db.execute(
-                """SELECT * FROM characters WHERE visibility='public'
-                AND (name LIKE ? OR tagline LIKE ? OR description LIKE ?)
-                ORDER BY id DESC LIMIT ?""",
-                (pattern, pattern, pattern, limit),
-            )
+            if clean_query.startswith("#"):
+                tag = clean_query[1:].strip().lower()
+                cursor = await db.execute(
+                    """SELECT c.* FROM characters c
+                    JOIN character_tags t ON t.character_id=c.id
+                    WHERE c.visibility='public' AND t.tag=?
+                    ORDER BY c.id DESC LIMIT ?""",
+                    (tag, limit),
+                )
+            elif clean_query:
+                pattern = f"%{clean_query}%"
+                cursor = await db.execute(
+                    """SELECT c.* FROM characters c WHERE c.visibility='public'
+                    AND (c.name LIKE ? OR c.tagline LIKE ? OR c.description LIKE ?
+                    OR EXISTS (SELECT 1 FROM character_tags t
+                               WHERE t.character_id=c.id AND t.tag LIKE ?))
+                    ORDER BY c.id DESC LIMIT ?""",
+                    (pattern, pattern, pattern, pattern.lower(), limit),
+                )
+            else:
+                cursor = await db.execute(
+                    "SELECT * FROM characters WHERE visibility='public' ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                )
             rows = await cursor.fetchall()
         return [self._to_character(row) for row in rows]
 
@@ -392,7 +415,7 @@ class CharacterStore:
         async with self._connect() as db:
             await db.execute("CREATE TABLE IF NOT EXISTS character_tags (character_id INTEGER NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(character_id,tag))")
             await db.execute("DELETE FROM character_tags WHERE character_id=?", (character_id,))
-            clean = list(dict.fromkeys(t.strip().lower()[:32] for t in tags if t.strip()))[:10]
+            clean = list(dict.fromkeys(t.strip().lstrip("#").lower()[:32] for t in tags if t.strip().lstrip("#")))[:10]
             await db.executemany("INSERT OR IGNORE INTO character_tags(character_id,tag) VALUES (?,?)", [(character_id,t) for t in clean])
             await db.commit()
 
