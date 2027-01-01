@@ -100,3 +100,21 @@ async def test_tags_likes_reports_and_creator_profiles(tmp_path: Path) -> None:
     await store.report_character("user-a", character_id, "Test report")
     await store.set_creator_profile("creator", "MiraMaker", "I write sci-fi.")
     assert await store.creator_profile("creator") == ("MiraMaker", "I write sci-fi.")
+
+
+@pytest.mark.asyncio
+async def test_guided_creation_draft_survives_restart_and_can_be_cleared(tmp_path: Path) -> None:
+    path = tmp_path / "fwapp.sqlite3"
+    store = CharacterStore(path)
+    await store.initialize()
+
+    fields = ["Mira", "Astronaut", "Raised in orbit"]
+    await store.save_creation_draft("user-a", fields)
+
+    reopened = CharacterStore(path)
+    await reopened.initialize()
+    assert await reopened.get_creation_draft("user-a") == fields
+    assert await reopened.get_creation_draft("user-b") is None
+
+    await reopened.delete_creation_draft("user-a")
+    assert await reopened.get_creation_draft("user-a") is None
