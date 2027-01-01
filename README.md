@@ -16,6 +16,7 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus, in
 - Edit latest user turn, regenerate latest character response and undo latest turn
 - Character tags, likes, reports and creator profiles
 - SQLite persistence and configurable AI endpoint/model
+- Sleep-wake startup: discard all messages received while offline and send one welcome panel per chat before normal polling resumes
 - GitHub Actions compile and test checks
 
 ## Commands
@@ -75,14 +76,14 @@ cp .env.example .env
 python -m fwapp
 ```
 
-GitHub Actions runs checks only; the polling bot must run on an always-on host.
+GitHub Actions runs checks only. On a host that sleeps while idle, Fwapp drains and discards the offline update backlog on startup, sends one welcome panel per affected chat, then begins normal polling. Messages sent after polling resumes are handled normally.
 
 ## Not finished yet
 
 This is a substantial bot-side foundation, not a feature-identical Chai clone. Still missing:
 
 - Avatar uploads and rich character cards
-- Multi-step guided character creation and richer discovery categories
+- Richer discovery categories
 - Browsing creator profiles and sorting by popularity
 - Message-level media, voice and image generation
 - Admin moderation workflow for reports
