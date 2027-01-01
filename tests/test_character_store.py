@@ -120,3 +120,67 @@ async def test_guided_creation_draft_survives_restart_and_can_be_cleared(tmp_pat
 
     await reopened.delete_creation_draft("user-a")
     assert await reopened.get_creation_draft("user-a") is None
+
+
+@pytest.mark.asyncio
+async def test_publication_requires_admin_approval_and_creator_can_delete(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+
+    pending_id = await store.create_character(
+        "creator", "Pending Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "private", publication_status="pending",
+    )
+    pending = await store.get_character(pending_id)
+    assert pending is not None
+    assert pending.publication_status == "pending"
+    assert pending.visibility == "private"
+    assert await store.discover() == []
+
+    assert await store.review_publication(pending_id, approved=True)
+    approved = await store.get_character(pending_id)
+    assert approved is not None
+    assert approved.publication_status == "approved"
+    assert approved.visibility == "public"
+    assert [item.id for item in await store.discover()] == [pending_id]
+    assert not await store.review_publication(pending_id, approved=False)
+
+    assert not await store.delete_character("stranger", pending_id)
+    assert await store.delete_character("creator", pending_id)
+    assert await store.get_character(pending_id) is None
+
+
+@pytest.mark.asyncio
+async def test_admin_can_delete_any_character_and_public_lists_are_paginated(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    ids = []
+    for index in range(25):
+        ids.append(await store.create_character(
+            "creator", f"Character {index}", "Tagline", "Backstory", "Voice",
+            "Scenario", "Hello", "public",
+        ))
+
+    first_page = await store.discover(limit=21)
+    second_page = await store.discover(limit=21, offset=20)
+    assert [item.id for item in first_page[:20]] == list(reversed(ids))[:20]
+    assert [item.id for item in second_page[:20]] == [ids[4]]
+
+    assert await store.delete_character("admin-user", ids[0], is_admin=True)
+    assert await store.get_character(ids[0]) is None
+
+
+@pytest.mark.asyncio
+async def test_creation_session_token_is_replaced_and_removed_with_draft(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+
+    await store.save_creation_draft("user-a", ["Old draft"], "old-session")
+    assert await store.get_creation_session_token("user-a") == "old-session"
+
+    await store.save_creation_draft("user-a", ["New draft"], "new-session")
+    assert await store.get_creation_draft("user-a") == ["New draft"]
+    assert await store.get_creation_session_token("user-a") == "new-session"
+
+    await store.delete_creation_draft("user-a")
+    assert await store.get_creation_session_token("user-a") is None
