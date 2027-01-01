@@ -11,6 +11,8 @@ from fwapp.config import load_settings
 from fwapp.providers.openai_compatible import OpenAICompatibleProvider, ProviderError
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("fwapp")
 
 OWNER_USERNAME = "felai"
