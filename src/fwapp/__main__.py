@@ -80,6 +80,9 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
         marker = "💬 " if character.creator_id == "__fwapp_system__" else ("🔞 " if character.nsfw_enabled else "")
         label = f"{marker}{character.name} · {character.tagline[:32]}".strip(" ·")
         builder.button(text=label[:64], callback_data=f"pick:{character.id}")
+        if page_kind == "discover":
+            builder.button(text=f"Like · {character.name[:18]}", callback_data=f"like:{character.id}")
+            builder.button(text=f"Report · {character.name[:18]}", callback_data=f"report:{character.id}")
         if character.creator_id == uid and character.creator_id != "__fwapp_system__":
             builder.button(text=f"Edit · {character.name[:24]}", callback_data=f"edit:open:{character.id}")
         if character.creator_id != "__fwapp_system__" and (owner or character.creator_id == uid):
@@ -552,6 +555,42 @@ async def create_runtime():
             return
         await callback.answer("Unknown action", show_alert=True)
 
+    @dispatcher.callback_query(F.data.startswith("like:"))
+    async def like_character_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        raw_id = callback.data.split(":", 1)[1]
+        if not raw_id.isdigit():
+            await callback.answer("Invalid character", show_alert=True)
+            return
+        character = await store.get_character(int(raw_id))
+        if not character or character.visibility != "public" or character.publication_status != "approved":
+            await callback.answer("Character unavailable", show_alert=True)
+            return
+        liked = await store.toggle_like(uid, character.id)
+        count = await store.like_count(character.id)
+        await callback.answer(("Liked" if liked else "Like removed") + f" · {count}")
+
+    @dispatcher.callback_query(F.data.startswith("report:"))
+    async def report_character_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        raw_id = callback.data.split(":", 1)[1]
+        if not raw_id.isdigit():
+            await callback.answer("Invalid character", show_alert=True)
+            return
+        character = await store.get_character(int(raw_id))
+        if not character or character.visibility != "public" or character.publication_status != "approved":
+            await callback.answer("Character unavailable", show_alert=True)
+            return
+        await store.set_edit_session(uid, character.id, "report")
+        await callback.answer()
+        await callback.message.answer("Briefly describe why you are reporting this character. Send /cancel to stop.")
+
     @dispatcher.callback_query(F.data.startswith("edit:"))
     async def edit_character_callback(callback: CallbackQuery) -> None:
         uid = str(callback.from_user.id) if callback.from_user else None
@@ -911,6 +950,10 @@ async def create_runtime():
                         return
                     await store.set_creator_profile(uid, parts[0].strip(), parts[1].strip())
                     await message.answer("Creator profile saved.", reply_markup=main_menu_keyboard())
+                return
+            if field == "report":
+                await store.report_character(uid, character_id, text)
+                await message.answer("Report submitted. Thank you.", reply_markup=main_menu_keyboard())
                 return
             character = await store.get_character(character_id)
             if not character or character.creator_id != uid:
