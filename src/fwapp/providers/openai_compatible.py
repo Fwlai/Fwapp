@@ -19,8 +19,16 @@ class OpenAICompatibleProvider:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/Fwlai/Fwapp",
+            "X-Title": "Fwapp",
         }
-        payload = {"model": self.model, "messages": messages}
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0.9,
+            "max_tokens": 1400,
+            "reasoning": {"effort": "low", "exclude": True},
+        }
 
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
