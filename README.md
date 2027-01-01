@@ -11,6 +11,8 @@ Fwapp is a Persian-first AI character chat and roleplay bot for Soroush Plus. It
 - User persona shared as context across roleplay chats
 - Explicit long-term memories scoped to one user and one character
 - Character-aware roleplay prompt engine with language matching and continuity instructions
+- Edit the last user turn, regenerate the last character reply, or undo the last turn
+- Character tags, likes, reports, and creator profiles
 - SQLite persistence
 - Configurable AI provider endpoint and model
 - GitHub Actions CI
