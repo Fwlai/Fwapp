@@ -162,6 +162,16 @@ async def main() -> None:
                     )
                 return
 
+            if command == "/cancel":
+                await store.delete_creation_draft(uid)
+                await message.answer("فرآیند ساخت شخصیت لغو شد.")
+                return
+
+            if command == "/create" and not argument:
+                await store.save_creation_draft(uid, [])
+                await message.answer("بیایم شخصیتت رو مرحله‌به‌مرحله بسازیم.\n\n"+"اسم شخصیت چیه؟"+"\n\nبرای لغو: /cancel")
+                return
+
             if command == "/create":
                 parts = [part.strip() for part in argument.split("|")]
                 if len(parts) != 7 or not all(parts[:6]):
@@ -352,6 +362,39 @@ async def main() -> None:
                 deleted = await store.delete_character(uid, int(argument))
                 await message.answer("شخصیت حذف شد." if deleted else "شخصیت پیدا نشد یا متعلق به تو نیست.")
                 return
+
+        draft = await store.get_creation_draft(uid)
+        if draft is not None:
+            if text.startswith("/"):
+                await message.answer("ساخت شخصیت هنوز ادامه دارد. پاسخ مرحله بعد را بفرست یا /cancel را بزن.")
+                return
+            draft.append(text[:4000])
+            if len(draft) < 7:
+                await store.save_creation_draft(uid, draft)
+                next_prompts = ["اسم شخصیت چیه؟","یک معرفی کوتاه برای شخصیت بنویس.","پیشینه و بک‌استوری شخصیت رو توضیح بده.","شخصیت، رفتار و لحن صحبتش چطوریه؟","سناریو یا موقعیت فعلی داستان چیه؟","اولین پیامی که شخصیت به کاربر می‌گه چیه؟","شخصیت عمومی باشه یا خصوصی؟ فقط بنویس public یا private."]
+                await message.answer(next_prompts[len(draft)])
+                return
+            visibility = draft[6].strip().lower()
+            if visibility not in {"public", "private"}:
+                draft.pop()
+                await store.save_creation_draft(uid, draft)
+                await message.answer("فقط public یا private بنویس.")
+                return
+            character_id = await store.create_character(
+                creator_id=uid, name=draft[0], tagline=draft[1],
+                description=draft[2], personality=draft[3],
+                scenario=draft[4], first_message=draft[5],
+                visibility=visibility,
+            )
+            await store.delete_creation_draft(uid)
+            await store.set_active_character(uid, character_id)
+            chat_id = await store.get_chat_id(uid, character_id)
+            await store.add_chat_message(chat_id, "assistant", draft[5])
+            await message.answer(
+                f"شخصیت «{draft[0]}» ساخته شد و انتخاب شد.\\nشناسه: {character_id}\\n"
+                f"وضعیت: {visibility}\\n\\n{draft[5]}"
+            )
+            return
 
         active_id = await store.get_active_character(uid)
         if not active_id:
