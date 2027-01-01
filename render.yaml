@@ -11,8 +11,14 @@ services:
     envVars:
       - key: SOROUSH_BOT_TOKEN
         sync: false
-      - key: OPENROUTER_API_KEY
+      - key: AI_API_KEY
         sync: false
+      - key: AI_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: AI_MODELS
+        value: openai/gpt-oss-120b,openai/gpt-oss-20b
+      - key: DEFAULT_AI_MODEL
+        value: openai/gpt-oss-120b
       - key: DATABASE_URL
         sync: false
       - key: WAKE_GRACE_SECONDS
