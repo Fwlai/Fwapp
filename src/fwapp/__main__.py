@@ -429,6 +429,123 @@ async def create_runtime():
             ),
         )
 
+    @dispatcher.callback_query(F.data.startswith("edit:"))
+    async def edit_character_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message:
+            await callback.answer("Couldn't identify your account", show_alert=True)
+            return
+        parts = callback.data.split(":")
+        if len(parts) < 3 or not parts[2].isdigit():
+            await callback.answer("Invalid edit action", show_alert=True)
+            return
+        character_id = int(parts[2])
+        character = await store.get_character(character_id)
+        if not character or character.creator_id != uid or character.creator_id == "__fwapp_system__":
+            await callback.answer("Only the creator can edit this character", show_alert=True)
+            return
+        await store.clear_edit_session(uid)
+        await store.delete_creation_draft(uid)
+        if parts[1] == "open":
+            await callback.answer()
+            await callback.message.answer(
+                f"Edit {character.name}\nChoose what you want to change.",
+                reply_markup=edit_fields_keyboard(character_id),
+            )
+            return
+        if parts[1] == "field" and len(parts) == 4:
+            field = parts[3]
+            if field == "nsfw":
+                await callback.answer()
+                await callback.message.answer(
+                    f"18+ mode is currently {'ON' if character.nsfw_enabled else 'OFF'}.",
+                    reply_markup=edit_value_keyboard(character_id, field, character.nsfw_enabled),
+                )
+                return
+            if field == "visibility":
+                await callback.answer()
+                await callback.message.answer(
+                    f"Visibility is currently {character.visibility}.",
+                    reply_markup=edit_value_keyboard(character_id, field, character.visibility == "public"),
+                )
+                return
+            if field not in {"name", "tagline", "description", "personality", "scenario", "first_message"}:
+                await callback.answer("Unknown field", show_alert=True)
+                return
+            await store.set_edit_session(uid, character_id, field)
+            await callback.answer()
+            await callback.message.answer(f"Send the new value for {field.replace('_', ' ')}. Send /cancel to stop.")
+            return
+        if parts[1] == "set" and len(parts) == 5:
+            field, value = parts[3], parts[4]
+            if field not in {"nsfw", "visibility"}:
+                await callback.answer("Invalid setting", show_alert=True)
+                return
+            if field == "visibility" and value == "public":
+                changed = await store.update_character_field(uid, character_id, field, value)
+                if changed:
+                    owner_chat_id = await store.get_owner_chat_id()
+                    destination = owner_chat_id or f"@{OWNER_USERNAME}"
+                    await bot.send_message(
+                        chat_id=destination,
+                        text=f"Public visibility request\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\n18+ mode: {'ON' if character.nsfw_enabled else 'OFF'}",
+                        reply_markup=moderation_keyboard(character_id),
+                    )
+                await callback.answer("Sent for approval" if changed else "Could not request", show_alert=True)
+                return
+            if character.visibility == "public" and character.publication_status == "approved":
+                try:
+                    request_id = await store.request_character_edit(uid, character_id, field, value)
+                except ValueError:
+                    await callback.answer("Could not submit this edit", show_alert=True)
+                    return
+                owner_chat_id = await store.get_owner_chat_id()
+                destination = owner_chat_id or f"@{OWNER_USERNAME}"
+                await bot.send_message(
+                    chat_id=destination,
+                    text=f"Edit approval request for public character\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\nChange: {field} = {value}",
+                    reply_markup=edit_review_keyboard(request_id),
+                )
+                await callback.answer("Edit sent to @felai for approval", show_alert=True)
+                return
+            changed = await store.update_character_field(uid, character_id, field, value)
+            await callback.answer("Updated" if changed else "Could not update", show_alert=True)
+            await callback.message.answer(
+                "Character updated." if changed else "Could not update character.",
+                reply_markup=edit_fields_keyboard(character_id),
+            )
+            return
+        await callback.answer("This edit menu has expired", show_alert=True)
+
+    @dispatcher.callback_query(F.data.startswith("editreview:"))
+    async def edit_review_callback(callback: CallbackQuery) -> None:
+        uid = str(callback.from_user.id) if callback.from_user else None
+        if not uid or not callback.message or not await is_owner_user(callback.from_user, callback.message.chat.id):
+            await callback.answer("Only @felai can review edits", show_alert=True)
+            return
+        parts = callback.data.split(":")
+        if len(parts) != 3 or parts[1] not in {"approve", "reject"} or not parts[2].isdigit():
+            await callback.answer("Invalid review action", show_alert=True)
+            return
+        approved = parts[1] == "approve"
+        changed, character_id = await store.review_character_edit(int(parts[2]), approved)
+        if not changed:
+            await callback.answer("This edit was already reviewed", show_alert=True)
+            return
+        await callback.answer("Edit approved" if approved else "Edit rejected", show_alert=True)
+        character = await store.get_character(character_id) if character_id else None
+        if character:
+            try:
+                await bot.send_message(
+                    chat_id=character.creator_id,
+                    text=f"Your requested edit for {character.name} was {'approved and applied' if approved else 'rejected'}.",
+                )
+            except Exception:
+                logger.warning("Could not notify character creator about edit review")
+        await callback.message.answer(
+            f"Edit {'approved' if approved else 'rejected'}"
+        )
+
     @dispatcher.callback_query(F.data.startswith("delete:"))
     async def delete_character_callback(callback: CallbackQuery) -> None:
         uid = str(callback.from_user.id) if callback.from_user else None
