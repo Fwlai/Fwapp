@@ -157,7 +157,7 @@ async def test_admin_can_delete_any_character_and_public_lists_are_paginated(tmp
     ids = []
     for index in range(25):
         ids.append(await store.create_character(
-            "creator", f"Character {index}", "Tagline", "Backstory", "Voice",
+            f"creator-{index}", f"Character {index}", "Tagline", "Backstory", "Voice",
             "Scenario", "Hello", "public",
         ))
 
