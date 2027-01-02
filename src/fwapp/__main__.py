@@ -233,6 +233,7 @@ async def create_runtime():
     bot = Bot(token=settings.soroush_bot_token)
     dispatcher = Dispatcher()
     active_actions: dict[str, asyncio.Task] = {}
+    free_redo_turns: set[int] = set()
 
     async def cancel_active_action(uid: str) -> None:
         task = active_actions.get(uid)
@@ -620,9 +621,12 @@ async def create_runtime():
             await callback.message.answer("Chat reset.", reply_markup=tools_keyboard())
             return
         if action == "undo":
+            history = await store.history(chat_id, 2)
+            billed_turn = len(history) == 2 and history[0]["role"] == "user" and history[1]["role"] == "assistant"
             changed = await store.remove_last_turn(chat_id)
-            if changed and not await is_owner_user(callback.from_user, callback.message.chat.id):
+            if changed and billed_turn and chat_id not in free_redo_turns and not await is_owner_user(callback.from_user, callback.message.chat.id):
                 await store.refund_daily_message(uid)
+            free_redo_turns.discard(chat_id)
             await callback.answer("Undone" if changed else "Nothing to undo")
             await callback.message.answer("Last turn undone." if changed else "Nothing to undo.", reply_markup=tools_keyboard())
             return
@@ -653,7 +657,8 @@ async def create_runtime():
             except asyncio.CancelledError:
                 return
             await store.add_chat_message(chat_id, "assistant", answer)
-            await callback.answer("Regenerated")
+            free_redo_turns.add(chat_id)
+            await callback.answer("Redone")
             await callback.message.answer(answer, reply_markup=tools_keyboard())
             return
         await callback.answer("Unknown action", show_alert=True)
@@ -1336,9 +1341,12 @@ async def create_runtime():
                 )
                 return
             if command == "/undo":
+                history = await store.history(chat_id, 2)
+                billed_turn = len(history) == 2 and history[0]["role"] == "user" and history[1]["role"] == "assistant"
                 changed = await store.remove_last_turn(chat_id)
-                if changed and not owner:
+                if changed and billed_turn and chat_id not in free_redo_turns and not owner:
                     await store.refund_daily_message(uid)
+                free_redo_turns.discard(chat_id)
                 await message.answer("Last turn undone." if changed else "Nothing to undo.", reply_markup=tools_keyboard())
                 return
             async def prepare_rewrite() -> None:
@@ -1371,6 +1379,8 @@ async def create_runtime():
             except asyncio.CancelledError:
                 return
             await store.add_chat_message(chat_id, "assistant", answer)
+            if command in {"/redo", "/regenerate"}:
+                free_redo_turns.add(chat_id)
             await message.answer(answer, reply_markup=tools_keyboard())
             return
 
@@ -1580,6 +1590,7 @@ async def create_runtime():
             return
 
         chat_id = await store.get_chat_id(uid, active_id)
+        free_redo_turns.discard(chat_id)
 
         async def save_user_message() -> None:
             await store.add_chat_message(chat_id, "user", text)
