@@ -214,12 +214,23 @@ def delete_confirmation_keyboard(character_id: int):
 def pending_keyboard(characters, offset: int = 0, has_next: bool = False):
     builder = InlineKeyboardBuilder()
     for character in characters:
-        builder.button(text=f"Approve · {character.name[:24]}", callback_data=f"review:approve:{character.id}")
-        builder.button(text=f"Reject · {character.name[:24]}", callback_data=f"review:reject:{character.id}")
+        marker = "🔞 " if character.nsfw_enabled else ""
+        builder.button(
+            text=f"{marker}{character.name[:48]} · ID {character.id}",
+            callback_data=f"review:open:{character.id}",
+        )
     if offset > 0:
         builder.button(text="Previous", callback_data=f"page:pending:{max(0, offset - 20)}")
     if has_next:
         builder.button(text="Next", callback_data=f"page:pending:{offset + 20}")
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def review_decision_keyboard(character_id: int):
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Publish", callback_data=f"review:publish:{character_id}")
+    builder.button(text="Decline", callback_data=f"review:decline:{character_id}")
     builder.adjust(2)
     return builder.as_markup()
 
@@ -574,10 +585,11 @@ async def create_runtime():
         if not characters and offset:
             await callback.message.answer("No more characters on this page")
             return
-        details = await character_list_text(characters, store)
+        details = await character_list_text(characters, store) if kind != "pending" else ""
         await callback.message.answer(
             ("Your characters" if kind == "mine" else "Pending public characters" if kind == "pending" else "Public characters")
-            + f" · Page {offset // 20 + 1}\n\n" + details,
+            + f" · Page {offset // 20 + 1}"
+            + (f"\n\n{details}" if details else ""),
             reply_markup=(
                 pending_keyboard(characters, offset, has_next)
                 if kind == "pending"
@@ -895,11 +907,11 @@ async def create_runtime():
             return
         owner = await is_owner_user(callback.from_user, callback.message.chat.id)
         if not owner:
-            await callback.answer("Only @felai can review public requests", show_alert=True)
+            await callback.answer()
             return
         await start_new_action(uid)
         parts = callback.data.split(":")
-        if len(parts) != 3 or parts[1] not in {"approve", "reject"} or not parts[2].isdigit():
+        if len(parts) != 3 or parts[1] not in {"open", "publish", "decline"} or not parts[2].isdigit():
             await callback.answer("Invalid review action", show_alert=True)
             return
         character_id = int(parts[2])
@@ -907,22 +919,59 @@ async def create_runtime():
         if not character or character.publication_status != "pending":
             await callback.answer("This request is no longer pending", show_alert=True)
             return
-        approved = parts[1] == "approve"
+
+        if parts[1] == "open":
+            creator_name, creator_bio = await store.creator_profile(character.creator_id)
+            tags = await store.tags(character.id)
+            details = (
+                f"PUBLICATION REQUEST\n\n"
+                f"Name: {character.name}\n"
+                f"Short description: {character.tagline}\n"
+                f"Character ID: {character.id}\n"
+                f"Creator ID: {character.creator_id}\n"
+                f"Creator name: {creator_name or 'Not set'}\n"
+                f"Creator bio: {creator_bio or 'Not set'}\n"
+                f"18+ mode: {'ON' if character.nsfw_enabled else 'OFF'}\n"
+                f"Tags: {', '.join(tags) if tags else 'None'}\n\n"
+                f"BACKSTORY\n{character.description or 'Not set'}\n\n"
+                f"PERSONALITY\n{character.personality or 'Not set'}\n\n"
+                f"SCENARIO\n{character.scenario or 'Not set'}\n\n"
+                f"OPENING MESSAGE\n{character.first_message or 'Not set'}\n\n"
+                f"SYSTEM PROMPT\n{character.prompt or 'Not set'}"
+            )
+            chunks = [details[i:i + 3500] for i in range(0, len(details), 3500)]
+            await callback.answer("Request details")
+            for index, chunk in enumerate(chunks):
+                await callback.message.answer(
+                    chunk,
+                    reply_markup=review_decision_keyboard(character.id) if index == len(chunks) - 1 else None,
+                )
+            return
+
+        approved = parts[1] == "publish"
         changed = await store.review_publication(character_id, approved)
         if not changed:
             await callback.answer("This request was already reviewed", show_alert=True)
             return
-        await callback.answer("Approved" if approved else "Rejected", show_alert=True)
-        if changed:
-            result = "approved and is now public" if approved else "rejected and remains private"
-            try:
-                await bot.send_message(
-                    chat_id=character.creator_id,
-                    text=f"Your character {character.name} was {result}.",
-                )
-            except Exception:
-                logger.warning("Could not notify creator %s about review result", character.creator_id)
-            await callback.message.answer(f"{character.name}: {result}.")
+        await callback.answer("Published" if approved else "Declined", show_alert=True)
+        if approved:
+            creator_notice = (
+                f"Your public character request was accepted.\n"
+                f"Character: {character.name}\nCharacter ID: {character.id}\n"
+                "Your character is now available in Discover."
+            )
+            admin_notice = f"{character.name} was published. ID: {character.id}"
+        else:
+            creator_notice = (
+                f"Your public character request for {character.name} was declined. "
+                "The character remains private."
+            )
+            admin_notice = f"{character.name}: request declined."
+        try:
+            await bot.send_message(chat_id=character.creator_id, text=creator_notice)
+        except Exception:
+            logger.warning("Could not notify creator %s about review result", character.creator_id)
+        await callback.message.answer(admin_notice)
 
     @dispatcher.callback_query(F.data.startswith("create:"))
     async def create_visibility_callback(callback: CallbackQuery) -> None:
@@ -1326,9 +1375,8 @@ async def create_runtime():
             if not characters:
                 await message.answer("No public characters are waiting for approval")
             else:
-                details = await character_list_text(characters, store)
                 await message.answer(
-                    "Pending public characters\n\n" + details,
+                    f"Pending public characters · Page 1 · {len(characters)} shown",
                     reply_markup=pending_keyboard(characters, 0, has_next),
                 )
             return
