@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from fwapp.character_engine import build_character_prompt
-from fwapp.character_store import CharacterStore
+from fwapp.character_store import CharacterLimitReached, CharacterStore
 
 
 @pytest.mark.asyncio
@@ -490,3 +490,42 @@ async def test_legacy_character_id_migration(tmp_path: Path) -> None:
     assert chat_character_id == new_id
     assert active_character_id == new_id
     assert memory_character_id == new_id
+
+
+@pytest.mark.asyncio
+async def test_each_creator_can_own_only_three_characters_and_delete_frees_slot(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+
+    ids = []
+    for index in range(3):
+        ids.append(await store.create_character(
+            "creator", f"Character {index}", "Tagline", "Backstory", "Voice",
+            "Scenario", "Hello", "private",
+        ))
+
+    assert await store.character_count("creator") == 3
+    with pytest.raises(CharacterLimitReached):
+        await store.create_character(
+            "creator", "Fourth", "Tagline", "Backstory", "Voice",
+            "Scenario", "Hello", "private",
+        )
+
+    assert await store.delete_character("creator", ids[1])
+    assert await store.character_count("creator") == 2
+    replacement_id = await store.create_character(
+        "creator", "Replacement", "Tagline", "Backstory", "Voice",
+        "Scenario", "Hello", "private",
+    )
+    assert await store.character_count("creator") == 3
+    assert await store.get_character(replacement_id) is not None
+    assert await store.character_count("another-user") == 0
+
+
+@pytest.mark.asyncio
+async def test_system_default_character_does_not_count_toward_user_limit(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    await store.ensure_default_character()
+    assert await store.character_count("__fwapp_system__") == 0
+    assert await store.character_count("creator") == 0
