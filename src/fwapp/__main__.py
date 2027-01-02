@@ -39,6 +39,32 @@ CREATE_PROMPTS = [
     "Write their opening message",
 ]
 
+CHARACTER_FIELD_LIMITS = {
+    "name": 50,
+    "tagline": 200,
+    "description": 2000,
+    "personality": 1500,
+    "scenario": 1000,
+    "first_message": 1500,
+    "prompt": 4000,
+}
+CHARACTER_FIELD_LABELS = {
+    "name": "Name",
+    "tagline": "Short description",
+    "description": "Backstory",
+    "personality": "Personality",
+    "scenario": "Scenario",
+    "first_message": "Opening message",
+    "prompt": "System prompt",
+}
+
+def character_field_limit_message(field: str, value: str) -> str | None:
+    limit = CHARACTER_FIELD_LIMITS.get(field)
+    if limit is not None and len(value) > limit:
+        label = CHARACTER_FIELD_LABELS.get(field, field)
+        return f"{label} is too long ({len(value)}/{limit} characters). Please shorten it and send again."
+    return None
+
 
 def user_id_of(message: Message) -> str | None:
     user = getattr(message, "from_user", None)
@@ -1126,6 +1152,10 @@ async def create_runtime():
             if not character or character.creator_id != uid:
                 await message.answer("This edit session is no longer available", reply_markup=tools_keyboard())
                 return
+            limit_error = character_field_limit_message(field, text)
+            if limit_error:
+                await message.answer(limit_error, reply_markup=edit_fields_keyboard(character_id, character.nsfw_enabled))
+                return
             if character.visibility == "public" and character.publication_status == "approved":
                 try:
                     request_id = await store.request_character_edit(uid, character_id, field, text)
@@ -1239,6 +1269,12 @@ async def create_runtime():
                     "Use this format\nName | Short description | Backstory | Personality | Scenario | First message | public or private | optional: nsfw"
                 )
                 return
+            fields = ["name", "tagline", "description", "personality", "scenario", "first_message"]
+            for field, value in zip(fields, parts[:6]):
+                limit_error = character_field_limit_message(field, value)
+                if limit_error:
+                    await message.answer(limit_error)
+                    return
             visibility = parts[6].lower()
             if visibility not in {"public", "private"}:
                 await message.answer("The last field must be public or private")
@@ -1415,6 +1451,10 @@ async def create_runtime():
             if not character or character.creator_id != uid:
                 await message.answer("Character not found or you do not own it")
                 return
+            limit_error = character_field_limit_message(field, value)
+            if limit_error:
+                await message.answer(limit_error)
+                return
             if character.visibility == "public" and character.publication_status == "approved" and field != "visibility":
                 try:
                     request_id = await store.request_character_edit(uid, character_id, field, value)
@@ -1559,7 +1599,12 @@ async def create_runtime():
                 session_token = uuid4().hex[:12]
                 await store.save_creation_draft(uid, draft, session_token)
             if len(draft) < 6:
-                draft.append(text[:4000])
+                field = ["name", "tagline", "description", "personality", "scenario", "first_message"][len(draft)]
+                limit_error = character_field_limit_message(field, text)
+                if limit_error:
+                    await message.answer(limit_error + f"\nMaximum: {CHARACTER_FIELD_LIMITS[field]} characters. Try again.")
+                    return
+                draft.append(text)
                 saved = await store.update_creation_draft_if_session(uid, session_token, draft)
                 if not saved:
                     await message.answer("This creation session was cancelled or replaced")
