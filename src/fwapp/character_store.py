@@ -55,6 +55,10 @@ class _PostgresConnection:
     async def executescript(self, _sql: str): return None
     async def commit(self): return None
 
+class CharacterLimitReached(Exception):
+    pass
+
+
 class CharacterStore:
     def __init__(self, path: Path, database_url: str = ''):
         self.path, self.database_url, self._pool = path, database_url.strip(), None
