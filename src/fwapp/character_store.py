@@ -88,6 +88,12 @@ class CharacterStore:
                     message_count INTEGER NOT NULL DEFAULT 0 CHECK(message_count BETWEEN 0 AND 5),
                     PRIMARY KEY(user_id, usage_date)
                 )""")
+                await db.execute("""CREATE TABLE IF NOT EXISTS daily_public_proposals (
+                    user_id TEXT NOT NULL,
+                    proposal_date DATE NOT NULL,
+                    proposal_count INTEGER NOT NULL DEFAULT 0 CHECK(proposal_count BETWEEN 0 AND 3),
+                    PRIMARY KEY(user_id, proposal_date)
+                )""")
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as db:
@@ -126,6 +132,12 @@ class CharacterStore:
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY(chat_id) REFERENCES character_chats(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS daily_public_proposals (
+                    user_id TEXT NOT NULL,
+                    proposal_date DATE NOT NULL,
+                    proposal_count INTEGER NOT NULL DEFAULT 0 CHECK(proposal_count BETWEEN 0 AND 3),
+                    PRIMARY KEY(user_id, proposal_date)
                 );
                 CREATE INDEX IF NOT EXISTS idx_character_messages_chat
                     ON character_messages(chat_id, id);
@@ -361,22 +373,31 @@ class CharacterStore:
                     await db.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (creator_id,))
                 else:
                     await db.execute("BEGIN IMMEDIATE")
-                if premium:
-                    count_cursor = await db.execute(
-                        "SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'",
-                        (creator_id,),
-                    )
-                    character_limit = 10 if visibility == "private" else None
-                else:
-                    count_cursor = await db.execute(
-                        "SELECT COUNT(*) FROM characters WHERE creator_id=? AND creator_id!='__fwapp_system__'",
-                        (creator_id,),
-                    )
-                    character_limit = 3
-
+                count_cursor = await db.execute(
+                    "SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'",
+                    (creator_id,),
+                )
+                character_limit = 10 if premium else 3
                 count_row = await count_cursor.fetchone()
-                if character_limit is not None and int(count_row[0] if not hasattr(count_row, "keys") else count_row["count"]) >= character_limit:
-                    raise CharacterLimitReached("Character limit reached.")
+                if int(count_row[0] if not hasattr(count_row, "keys") else count_row["count"]) >= character_limit:
+                    raise CharacterLimitReached("Private character limit reached.")
+
+                if publication_status == "pending":
+                    proposal_cursor = await db.execute(
+                        "SELECT proposal_count FROM daily_public_proposals WHERE user_id=? AND proposal_date=CURRENT_DATE",
+                        (creator_id,),
+                    )
+                    proposal_row = await proposal_cursor.fetchone()
+                    proposal_count = int(proposal_row[0] if proposal_row and not hasattr(proposal_row, "keys") else (proposal_row["proposal_count"] if proposal_row else 0))
+                    if proposal_count >= 3:
+                        raise CharacterLimitReached("Daily public proposal limit reached.")
+                    await db.execute(
+                        """INSERT INTO daily_public_proposals(user_id, proposal_date, proposal_count)
+                        VALUES (?, CURRENT_DATE, 1)
+                        ON CONFLICT(user_id, proposal_date)
+                        DO UPDATE SET proposal_count=proposal_count+1""",
+                        (creator_id,),
+                    )
 
                 character_id = 0
                 for _ in range(100):
@@ -583,18 +604,6 @@ class CharacterStore:
             )""")
             await db.execute("DELETE FROM chat_summaries WHERE chat_id=?", (chat_id,))
             await db.commit()
-
-    async def clear_all_chat_history(self) -> int:
-        async with self._connect() as db:
-            await db.execute("""CREATE TABLE IF NOT EXISTS chat_summaries (
-                chat_id INTEGER PRIMARY KEY, summary TEXT NOT NULL,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-            cursor = await db.execute("DELETE FROM character_messages")
-            removed = cursor.rowcount
-            await db.execute("DELETE FROM chat_summaries")
-            await db.commit()
-        return max(0, int(removed or 0))
 
     async def set_active_character(self, user_id: str, character_id: int) -> None:
         async with self._connect() as db:
@@ -1048,13 +1057,20 @@ class CharacterStore:
         if premium and visibility != "private":
             return True
         async with self._connect() as db:
-            if premium:
-                cursor = await db.execute("SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'", (user_id,))
-                limit = 10
-            else:
-                cursor = await db.execute("SELECT COUNT(*) FROM characters WHERE creator_id=? AND creator_id!='__fwapp_system__'", (user_id,))
-                limit = 3
+            if visibility == "public":
+                cursor = await db.execute(
+                    "SELECT proposal_count FROM daily_public_proposals WHERE user_id=? AND proposal_date=CURRENT_DATE",
+                    (user_id,),
+                )
+                row = await cursor.fetchone()
+                count = int(row[0] if row and not hasattr(row, "keys") else (row["proposal_count"] if row else 0))
+                return count < 3
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'",
+                (user_id,),
+            )
             row = await cursor.fetchone()
+            limit = 10 if premium else 3
             return int(row[0] if not hasattr(row, "keys") else row["count"]) < limit
 
     async def has_mature_access(self, user_id: str) -> bool:
