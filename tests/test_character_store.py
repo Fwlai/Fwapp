@@ -468,6 +468,9 @@ async def test_legacy_character_id_migration(tmp_path: Path) -> None:
         description="Backstory", personality="Quiet", scenario="A room",
         first_message="Hello",
     )
+    await store.get_chat_id("creator", character_id)
+    await store.set_active_character("creator", character_id)
+    await store.add_memory("creator", character_id, "Keep this memory")
     async with store._connect() as db:
         await db.execute("UPDATE characters SET id=42 WHERE id=?", (character_id,))
         await db.commit()
@@ -475,4 +478,10 @@ async def test_legacy_character_id_migration(tmp_path: Path) -> None:
     async with store._connect() as db:
         cursor = await db.execute("SELECT id FROM characters WHERE name='Legacy'")
         new_id = int((await cursor.fetchone())[0])
+        chat_cursor = await db.execute("SELECT character_id FROM character_chats WHERE user_id='creator'")
+        active_cursor = await db.execute("SELECT character_id FROM active_characters WHERE user_id='creator'")
+        memory_cursor = await db.execute("SELECT character_id FROM character_memories WHERE user_id='creator'")
     assert 10000 <= new_id <= 99999
+    assert int((await chat_cursor.fetchone())[0]) == new_id
+    assert int((await active_cursor.fetchone())[0]) == new_id
+    assert int((await memory_cursor.fetchone())[0]) == new_id
