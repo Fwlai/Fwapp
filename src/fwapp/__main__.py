@@ -381,7 +381,7 @@ async def create_runtime():
         if len(draft) != 6 or visibility not in {"public", "private"}:
             await message.answer("I couldn't finish that character. Please try /create again")
             return
-        if not await store.can_create_character(uid):
+        if not await store.can_create_character(uid, visibility):
             await message.answer(
                 "You have reached your character limit. Delete one of your existing characters before creating another.",
                 reply_markup=tools_keyboard(),
