@@ -796,7 +796,6 @@ async def create_runtime():
                     await bot.send_message(
                         chat_id=destination,
                         text=f"Public visibility request\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\n18+ mode: {'ON' if character.nsfw_enabled else 'OFF'}",
-                        reply_markup=moderation_keyboard(character_id),
                     )
                 await callback.answer("Sent for approval" if changed else "Could not request", show_alert=True)
                 return
