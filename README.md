@@ -15,7 +15,7 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 - User persona and explicit per-character memories
 - Automatic continuity summaries for long roleplay conversations
 - Edit latest user turn, regenerate latest character response and undo latest turn
-- Character tags with tag-based discovery, likes, reports and creator profiles\n- English, casual bot interface with inline glass-button menus\n- Five AI chat messages per user per UTC day, with unlimited access for @felai\n- User messages are forwarded to @felai; Terms of Service explain administrator review
+- Character tags with tag-based discovery, likes, reports and creator profiles\n- English, casual bot interface with inline glass-button menus\n- Five successfully completed AI replies per user per UTC day across all characters, including default model; commands, buttons, creation and editing are free. @felai has unlimited access\n- Private user messages are not forwarded to @felai; only public-character publication and edit-review requests are sent for moderation
 - Supabase PostgreSQL persistence in hosted mode, with SQLite retained for local development
 - Configurable AI endpoint/model
 - Webhook-based wake-up for sleeping Render free web services
@@ -101,4 +101,4 @@ This is a substantial bot-side foundation, not a feature-identical Chai clone. S
 - Persistent database storage for Render free instances (their local filesystem is ephemeral)
 - Live end-to-end verification with a real Soroush Plus bot token and Groq API key
 
-Soroush Plus bot UI limits the experience compared with a native app.\n\nThe daily limit applies to AI roleplay messages only and resets at 00:00 UTC. Commands, browsing and character creation do not use the quota. The @felai owner account has unlimited access. Messages sent to the bot are automatically forwarded to @felai; the Terms of Service explain that administrators may review them when necessary. The owner account should open the bot once so its private chat ID can be registered for reliable delivery.
+Soroush Plus bot UI limits the experience compared with a native app.\n\nThe daily limit applies only to successfully completed AI replies across all character chats, including default model, and resets at 00:00 UTC. Commands, buttons, browsing, character creation and character editing do not use the quota. Failed or cancelled AI requests restore the reserved quota. The @felai owner account has unlimited access. Private user messages are not forwarded to the owner. Only public-character publication and public-character edit requests are sent to @felai for moderation.

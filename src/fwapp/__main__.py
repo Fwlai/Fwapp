@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from aiosplus import Bot, Dispatcher, F
@@ -15,6 +16,15 @@ logging.basicConfig(level=logging.INFO)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("fwapp")
+
+class DailyLimitReached(Exception):
+    def __init__(self, count: int):
+        self.count = count
+
+
+class MissingChatTurn(Exception):
+    pass
+
 
 OWNER_USERNAME = "felai"
 DAILY_MESSAGE_LIMIT = 5
@@ -76,7 +86,7 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
                        offset: int = 0, has_next: bool = False):
     builder = InlineKeyboardBuilder()
     for character in characters:
-        marker = "💬 " if character.creator_id == "__fwapp_system__" else ("🔞 " if character.nsfw_enabled else "")
+        marker = "🔞 " if character.nsfw_enabled else "💬 "
         label = f"{marker}{character.name} · {character.tagline[:32]}".strip(" ·")
         builder.button(text=label[:64], callback_data=f"pick:{character.id}")
         if page_kind == "discover":
@@ -120,13 +130,14 @@ def reset_confirmation_keyboard():
     return builder.as_markup()
 
 
-def edit_fields_keyboard(character_id: int):
+def edit_fields_keyboard(character_id: int, nsfw_enabled: bool = False):
     builder = InlineKeyboardBuilder()
+    nsfw_label = "🔞 NSFW: ON" if nsfw_enabled else "💬 NSFW: OFF"
     labels = [
         ("Name", "name"), ("Short description", "tagline"),
         ("Backstory", "description"), ("Personality", "personality"),
         ("Scenario", "scenario"), ("Opening message", "first_message"),
-        ("18+ mode", "nsfw"), ("Visibility", "visibility"), ("Tags", "tags"),
+        (nsfw_label, "nsfw"), ("Visibility", "visibility"), ("Tags", "tags"),
     ]
     for label, field in labels:
         builder.button(text=label, callback_data=f"edit:field:{character_id}:{field}")
@@ -138,8 +149,9 @@ def edit_fields_keyboard(character_id: int):
 def edit_value_keyboard(character_id: int, field: str, enabled: bool):
     builder = InlineKeyboardBuilder()
     if field == "nsfw":
-        builder.button(text="Turn 18+ on", callback_data=f"edit:set:{character_id}:nsfw:on")
-        builder.button(text="Turn 18+ off", callback_data=f"edit:set:{character_id}:nsfw:off")
+        action = "off" if enabled else "on"
+        label = "🔞 Turn 18+ off" if enabled else "🔞 Turn 18+ on"
+        builder.button(text=label, callback_data=f"edit:set:{character_id}:nsfw:{action}")
     elif field == "visibility":
         builder.button(text="Make private", callback_data=f"edit:set:{character_id}:visibility:private")
         builder.button(text="Request public", callback_data=f"edit:set:{character_id}:visibility:public")
@@ -202,9 +214,14 @@ async def character_list_text(characters, store: CharacterStore) -> str:
         status = " · Pending review" if character.publication_status == "pending" else ""
         if character.publication_status == "rejected":
             status = " · Not approved"
-        mature_label = " · 18+" if character.nsfw_enabled else ""
-        lines.append(f"{character.name} · {character.tagline}{mature_label}{suffix}{status}")
+        marker = "🔞" if character.nsfw_enabled else "💬"
+        lines.append(f"{marker} {character.name} · {character.tagline}{suffix}{status}")
     return "\n".join(lines)
+
+
+async def _replace_last_message(store: CharacterStore, chat_id: int, text: str) -> None:
+    if not await store.replace_last_user_message(chat_id, text):
+        raise MissingChatTurn()
 
 
 async def create_runtime():
@@ -221,6 +238,31 @@ async def create_runtime():
     )
     bot = Bot(token=settings.soroush_bot_token)
     dispatcher = Dispatcher()
+    active_actions: dict[str, asyncio.Task] = {}
+
+    async def cancel_active_action(uid: str) -> None:
+        task = active_actions.get(uid)
+        current = asyncio.current_task()
+        if task is None or task is current:
+            return
+        if task.done():
+            active_actions.pop(uid, None)
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.debug("Previous action for user %s ended with an error", uid, exc_info=True)
+        if active_actions.get(uid) is task:
+            active_actions.pop(uid, None)
+
+    async def start_new_action(uid: str) -> None:
+        await cancel_active_action(uid)
+        await store.delete_creation_draft(uid)
+        await store.clear_edit_session(uid)
+
     try:
         await bot.set_my_commands(
             [
@@ -230,7 +272,9 @@ async def create_runtime():
                 BotCommand(command="mine", description="Show your characters"),
                 BotCommand(command="admin", description="Review public character requests"),
                 BotCommand(command="help", description="Show all commands"),
-                BotCommand(command="usage", description="Check your daily message limit"),
+                BotCommand(command="terms", description="Read the terms"),
+                BotCommand(command="cancel", description="Cancel the current action"),
+                BotCommand(command="usage", description="Check AI reply usage"),
             ]
         )
     except Exception:
@@ -246,24 +290,6 @@ async def create_runtime():
 
     async def is_owner(message: Message) -> bool:
         return await is_owner_user(message.from_user, message.chat.id)
-
-    async def forward_to_owner(message: Message, uid: str) -> None:
-        owner_chat_id = await store.get_owner_chat_id()
-        destination = owner_chat_id or f"@{OWNER_USERNAME}"
-        user = message.from_user
-        sender = getattr(user, "mention", None) or f"user {uid}"
-        try:
-            await bot.send_message(
-                chat_id=destination,
-                text=f"New Fwapp message\nFrom: {sender}\nUser ID: {uid}",
-            )
-            await bot.forward_message(
-                chat_id=destination,
-                from_chat_id=message.chat.id,
-                message_id=message.message_id,
-            )
-        except Exception:
-            logger.exception("Could not forward a user message to the owner")
 
     async def generate_reply(uid: str, character, chat_id: int) -> str:
         all_history = await store.full_history(chat_id)
@@ -298,6 +324,45 @@ async def create_runtime():
             character, persona, memories, all_history[-limit:], summary
         )
         return await provider.complete(prompt)
+
+    async def run_ai_request(
+        uid: str,
+        character,
+        chat_id: int,
+        owner: bool,
+        before_generate=None,
+    ) -> str:
+        await cancel_active_action(uid)
+        task = asyncio.current_task()
+        active_actions[uid] = task
+        usage_date = datetime.now(timezone.utc).date().isoformat()
+        reserved = False
+        try:
+            if not owner:
+                reserved = True
+                allowed, count = await store.consume_daily_message(
+                    uid, limit=DAILY_MESSAGE_LIMIT, usage_date=usage_date
+                )
+                if not allowed:
+                    reserved = False
+                    raise DailyLimitReached(count)
+            if before_generate is not None:
+                await before_generate()
+            answer = await generate_reply(uid, character, chat_id)
+            if not answer or not answer.strip():
+                raise ProviderError("The AI provider returned an empty response")
+            return answer
+        except asyncio.CancelledError:
+            if reserved:
+                await asyncio.shield(store.refund_daily_message(uid, usage_date=usage_date))
+            raise
+        except Exception:
+            if reserved:
+                await store.refund_daily_message(uid, usage_date=usage_date)
+            raise
+        finally:
+            if active_actions.get(uid) is task:
+                active_actions.pop(uid, None)
 
     async def finish_creation(
         message: Message, uid: str, draft: list[str], visibility: str, session_token: str,
@@ -365,9 +430,7 @@ async def create_runtime():
             return
         action = callback.data.split(":", 1)[1]
         await callback.answer()
-        if action != "create":
-            await store.delete_creation_draft(uid)
-        await store.clear_edit_session(uid)
+        await start_new_action(uid)
         if action == "home":
             await callback.message.answer(WELCOME, reply_markup=main_menu_keyboard())
         elif action == "default":
@@ -460,7 +523,7 @@ async def create_runtime():
         if kind == "pending" and not owner:
             await callback.answer("Only @felai can review public requests", show_alert=True)
             return
-        await store.delete_creation_draft(uid)
+        await start_new_action(uid)
         if kind == "mine":
             characters = await store.mine(uid, limit=21, offset=offset)
         elif kind == "pending":
@@ -491,11 +554,14 @@ async def create_runtime():
             await callback.answer("Couldn't identify your account", show_alert=True)
             return
         action = callback.data.split(":", 1)[1]
-        await store.clear_edit_session(uid)
+        await start_new_action(uid)
         if action == "usage":
             count = await store.daily_message_count(uid)
             await callback.answer()
-            await callback.message.answer(f"Today's roleplay messages: {count}/{DAILY_MESSAGE_LIMIT}", reply_markup=tools_keyboard())
+            await callback.message.answer(
+                f"Today's completed AI replies: {count}/{DAILY_MESSAGE_LIMIT}. Commands, buttons, character setup and editing are free.",
+                reply_markup=tools_keyboard(),
+            )
             return
         active_id = await store.get_active_character(uid)
         if not active_id:
@@ -555,15 +621,30 @@ async def create_runtime():
             await callback.message.answer("Last turn removed" if changed else "Nothing to undo", reply_markup=tools_keyboard())
             return
         if action == "regenerate":
-            changed = await store.remove_last_assistant_message(chat_id)
-            if not changed:
+            async def remove_previous_reply() -> None:
+                if not await store.remove_last_assistant_message(chat_id):
+                    raise MissingChatTurn()
+            try:
+                answer = await run_ai_request(
+                    uid, character, chat_id,
+                    owner=await is_owner_user(callback.from_user, callback.message.chat.id),
+                    before_generate=remove_previous_reply,
+                )
+            except DailyLimitReached as exc:
+                await callback.answer("Daily AI limit reached", show_alert=True)
+                await callback.message.answer(
+                    f"You've used {exc.count}/{DAILY_MESSAGE_LIMIT} AI replies today. Commands and editing remain available.",
+                    reply_markup=tools_keyboard(),
+                )
+                return
+            except MissingChatTurn:
                 await callback.answer("Nothing to regenerate", show_alert=True)
                 return
-            try:
-                answer = await generate_reply(uid, character, chat_id)
             except ProviderError:
                 logger.exception("AI provider request failed during button regeneration")
-                await callback.answer("AI is temporarily unavailable", show_alert=True)
+                await callback.answer("AI is temporarily unavailable. The quota was restored.", show_alert=True)
+                return
+            except asyncio.CancelledError:
                 return
             await store.add_chat_message(chat_id, "assistant", answer)
             await callback.answer("Regenerated")
@@ -585,6 +666,7 @@ async def create_runtime():
         if not character or character.visibility != "public" or character.publication_status != "approved":
             await callback.answer("Character unavailable", show_alert=True)
             return
+        await start_new_action(uid)
         liked = await store.toggle_like(uid, character.id)
         count = await store.like_count(character.id)
         await callback.answer(("Liked" if liked else "Like removed") + f" · {count}")
@@ -603,6 +685,7 @@ async def create_runtime():
         if not character or character.visibility != "public" or character.publication_status != "approved":
             await callback.answer("Character unavailable", show_alert=True)
             return
+        await start_new_action(uid)
         await store.set_edit_session(uid, character.id, "report")
         await callback.answer()
         await callback.message.answer("Briefly describe why you are reporting this character. Send /cancel to stop.")
@@ -622,13 +705,12 @@ async def create_runtime():
         if not character or character.creator_id != uid or character.creator_id == "__fwapp_system__":
             await callback.answer("Only the creator can edit this character", show_alert=True)
             return
-        await store.clear_edit_session(uid)
-        await store.delete_creation_draft(uid)
+        await start_new_action(uid)
         if parts[1] == "open":
             await callback.answer()
             await callback.message.answer(
-                f"Edit {character.name}\nChoose what you want to change.",
-                reply_markup=edit_fields_keyboard(character_id),
+                f"Edit {character.name}\nChoose a field. Current 18+ mode: {'ON' if character.nsfw_enabled else 'OFF'}.",
+                reply_markup=edit_fields_keyboard(character_id, character.nsfw_enabled),
             )
             return
         if parts[1] == "field" and len(parts) == 4:
@@ -641,7 +723,7 @@ async def create_runtime():
             if field == "nsfw":
                 await callback.answer()
                 await callback.message.answer(
-                    f"18+ mode is currently {'ON' if character.nsfw_enabled else 'OFF'}.",
+                    f"NSFW / 18+ mode: {'🔞 ON' if character.nsfw_enabled else '💬 OFF'}.",
                     reply_markup=edit_value_keyboard(character_id, field, character.nsfw_enabled),
                 )
                 return
@@ -679,7 +761,7 @@ async def create_runtime():
             if field == "visibility" and value == "private":
                 changed = await store.update_character_field(uid, character_id, field, value)
                 await callback.answer("Character is now private" if changed else "Could not update", show_alert=True)
-                await callback.message.answer("Visibility updated", reply_markup=edit_fields_keyboard(character_id))
+                await callback.message.answer("Visibility updated", reply_markup=edit_fields_keyboard(character_id, character.nsfw_enabled))
                 return
             if character.visibility == "public" and character.publication_status == "approved":
                 try:
@@ -698,9 +780,10 @@ async def create_runtime():
                 return
             changed = await store.update_character_field(uid, character_id, field, value)
             await callback.answer("Updated" if changed else "Could not update", show_alert=True)
+            updated_character = await store.get_character(character_id)
             await callback.message.answer(
                 "Character updated." if changed else "Could not update character.",
-                reply_markup=edit_fields_keyboard(character_id),
+                reply_markup=edit_fields_keyboard(character_id, updated_character.nsfw_enabled if updated_character else False),
             )
             return
         await callback.answer("This edit menu has expired", show_alert=True)
@@ -715,6 +798,7 @@ async def create_runtime():
         if len(parts) != 3 or parts[1] not in {"approve", "reject"} or not parts[2].isdigit():
             await callback.answer("Invalid review action", show_alert=True)
             return
+        await start_new_action(uid)
         approved = parts[1] == "approve"
         changed, character_id = await store.review_character_edit(int(parts[2]), approved)
         if not changed:
@@ -750,7 +834,7 @@ async def create_runtime():
         if not character or (character.creator_id != uid and not owner):
             await callback.answer("You don't have permission to delete this character", show_alert=True)
             return
-        await store.delete_creation_draft(uid)
+        await start_new_action(uid)
         if parts[1] == "ask":
             await callback.answer()
             await callback.message.answer(
@@ -774,7 +858,7 @@ async def create_runtime():
         if not owner:
             await callback.answer("Only @felai can review public requests", show_alert=True)
             return
-        await store.delete_creation_draft(uid)
+        await start_new_action(uid)
         parts = callback.data.split(":")
         if len(parts) != 3 or parts[1] not in {"approve", "reject"} or not parts[2].isdigit():
             await callback.answer("Invalid review action", show_alert=True)
@@ -807,6 +891,8 @@ async def create_runtime():
         if not uid or not callback.message:
             await callback.answer("Couldn't identify your account", show_alert=True)
             return
+        await cancel_active_action(uid)
+        await store.clear_edit_session(uid)
         parts = callback.data.split(":")
         draft = await store.get_creation_draft(uid)
         current_token = await store.get_creation_session_token(uid)
@@ -847,8 +933,8 @@ async def create_runtime():
         ):
             await callback.answer("This character is no longer available", show_alert=True)
             return
+        await start_new_action(uid)
         await store.confirm_mature_access(uid)
-        await store.delete_creation_draft(uid)
         await store.set_active_character(uid, character.id)
         chat_id = await store.get_chat_id(uid, character.id)
         history = await store.history(chat_id, 1)
@@ -882,6 +968,7 @@ async def create_runtime():
         ):
             await callback.answer("That character isn't available", show_alert=True)
             return
+        await start_new_action(uid)
         if character.nsfw_enabled and not await store.has_mature_access(uid):
             await callback.answer()
             await callback.message.answer(
@@ -889,7 +976,6 @@ async def create_runtime():
                 reply_markup=adult_access_keyboard(character_id),
             )
             return
-        await store.delete_creation_draft(uid)
         await store.set_active_character(uid, character_id)
         chat_id = await store.get_chat_id(uid, character_id)
         history = await store.history(chat_id, 1)
@@ -942,6 +1028,7 @@ async def create_runtime():
         if not uid:
             return
 
+        await cancel_active_action(uid)
         owner = await is_owner(message)
         if owner:
             await store.set_owner_chat_id(message.chat.id)
@@ -968,18 +1055,28 @@ async def create_runtime():
                         await message.answer("Creator profile saved", reply_markup=tools_keyboard())
                 elif action == "edit":
                     chat_id = await store.get_chat_id(uid, character_id)
-                    changed = await store.replace_last_user_message(chat_id, text)
-                    if not changed:
-                        await message.answer("There is no previous user message to edit.", reply_markup=tools_keyboard())
-                        return
                     character = await store.get_character(character_id)
                     if not character:
                         await message.answer("Character unavailable.", reply_markup=main_menu_keyboard())
                         return
                     try:
-                        answer = await generate_reply(uid, character, chat_id)
+                        answer = await run_ai_request(
+                            uid, character, chat_id, owner,
+                            before_generate=lambda: _replace_last_message(store, chat_id, text),
+                        )
+                    except DailyLimitReached as exc:
+                        await message.answer(
+                            f"You've used {exc.count}/{DAILY_MESSAGE_LIMIT} AI replies today. Commands and character editing are free.",
+                            reply_markup=tools_keyboard(),
+                        )
+                        return
                     except ProviderError:
-                        await message.answer("The AI is having trouble right now. Try again in a bit.", reply_markup=tools_keyboard())
+                        await message.answer("The AI is having trouble right now. Your quota was restored. Try again.", reply_markup=tools_keyboard())
+                        return
+                    except MissingChatTurn:
+                        await message.answer("There is no previous user message to edit.", reply_markup=tools_keyboard())
+                        return
+                    except asyncio.CancelledError:
                         return
                     await store.add_chat_message(chat_id, "assistant", answer)
                     await message.answer(answer, reply_markup=tools_keyboard())
@@ -1008,7 +1105,11 @@ async def create_runtime():
                     await message.answer("Could not submit this edit. Please try again.", reply_markup=main_menu_keyboard())
             else:
                 changed = await store.update_character_field(uid, character_id, field, text)
-                await message.answer("Character updated" if changed else "Could not update character", reply_markup=edit_fields_keyboard(character_id))
+                refreshed = await store.get_character(character_id)
+                await message.answer(
+                    "Character updated" if changed else "Could not update character",
+                    reply_markup=edit_fields_keyboard(character_id, refreshed.nsfw_enabled if refreshed else False),
+                )
             return
 
         command, _, argument = text.partition(" ")
@@ -1018,9 +1119,6 @@ async def create_runtime():
             await store.delete_creation_draft(uid)
         if command.startswith("/"):
             await store.clear_edit_session(uid)
-
-        if not owner and message.text and text and not text.startswith("/"):
-            await forward_to_owner(message, uid)
 
         if command == "/start":
             await message.answer(WELCOME, reply_markup=main_menu_keyboard())
@@ -1061,7 +1159,19 @@ async def create_runtime():
         if command == "/cancel":
             await store.delete_creation_draft(uid)
             await store.clear_edit_session(uid)
-            await message.answer("Character creation cancelled", reply_markup=main_menu_keyboard())
+            await message.answer("Current action cancelled", reply_markup=main_menu_keyboard())
+            return
+
+        if command == "/terms":
+            await message.answer(
+                "Fwapp terms\n\n"
+                "Your character chats are stored to maintain conversation history. "
+                "Private messages are not automatically forwarded to the owner. "
+                "Only requests to publish a character or edit an already-public character "
+                "are sent to @felai for moderation. Do not share passwords or highly sensitive information. "
+                "AI replies are generated by the configured provider and may be inaccurate.",
+                reply_markup=main_menu_keyboard(),
+            )
             return
 
         if command == "/create":
@@ -1200,24 +1310,34 @@ async def create_runtime():
                 changed = await store.remove_last_turn(chat_id)
                 await message.answer("Last turn removed" if changed else "Nothing to undo")
                 return
-            if command == "/edit":
-                if not argument:
-                    await message.answer("Send the new text after /edit")
-                    return
-                changed = await store.replace_last_user_message(chat_id, argument)
+            async def prepare_rewrite() -> None:
+                if command == "/edit":
+                    if not argument:
+                        raise MissingChatTurn()
+                    changed = await store.replace_last_user_message(chat_id, argument)
+                else:
+                    changed = await store.remove_last_assistant_message(chat_id)
                 if not changed:
-                    await message.answer("There is no message to edit")
-                    return
-            else:
-                changed = await store.remove_last_assistant_message(chat_id)
-                if not changed:
-                    await message.answer("There is no reply to regenerate")
-                    return
+                    raise MissingChatTurn()
             try:
-                answer = await generate_reply(uid, character, chat_id)
+                answer = await run_ai_request(uid, character, chat_id, owner, prepare_rewrite)
+            except DailyLimitReached as exc:
+                await message.answer(
+                    f"You've used {exc.count}/{DAILY_MESSAGE_LIMIT} AI replies today. Commands and character editing are free.",
+                    reply_markup=main_menu_keyboard(),
+                )
+                return
+            except MissingChatTurn:
+                await message.answer(
+                    "Send new text after /edit" if command == "/edit" and not argument
+                    else "There is no previous turn to edit or regenerate."
+                )
+                return
             except ProviderError:
                 logger.exception("AI provider request failed during regeneration")
-                await message.answer("The AI is having trouble right now. Try again in a bit")
+                await message.answer("The AI is having trouble right now. Your quota was restored. Try again.")
+                return
+            except asyncio.CancelledError:
                 return
             await store.add_chat_message(chat_id, "assistant", answer)
             await message.answer(answer, reply_markup=main_menu_keyboard())
@@ -1228,37 +1348,47 @@ async def create_runtime():
             if len(parts) != 3 or not parts[0].strip().isdigit():
                 await message.answer("Use /editchar ID | field | value")
                 return
+            character_id = int(parts[0].strip())
             field = parts[1].strip()
             value = parts[2].strip()
-            changed = await store.update_character_field(uid, int(parts[0].strip()), field, value)
+            character = await store.get_character(character_id)
+            if not character or character.creator_id != uid:
+                await message.answer("Character not found or you do not own it")
+                return
+            if character.visibility == "public" and character.publication_status == "approved" and field != "visibility":
+                try:
+                    request_id = await store.request_character_edit(uid, character_id, field, value)
+                    owner_chat_id = await store.get_owner_chat_id()
+                    await bot.send_message(
+                        chat_id=owner_chat_id or f"@{OWNER_USERNAME}",
+                        text=f"Edit approval request for public character\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\nField: {field}\nNew value: {value[:2500]}",
+                        reply_markup=edit_review_keyboard(request_id),
+                    )
+                    await message.answer("Edit sent to @felai for approval. The public version remains unchanged until approval.")
+                except Exception:
+                    logger.exception("Could not submit public character edit request")
+                    await message.answer("This field could not be edited or already has a pending review.")
+                return
+            changed = await store.update_character_field(uid, character_id, field, value)
+            updated_character = await store.get_character(character_id) if changed else None
             if changed and field == "nsfw":
-                await message.answer("Mature 18+ mode enabled" if value.lower() in {"on", "true", "yes", "1"} else "Mature 18+ mode disabled")
+                await message.answer(
+                    f"NSFW / 18+ mode is now {'🔞 ON' if updated_character and updated_character.nsfw_enabled else '💬 OFF'}."
+                )
                 return
             if changed and field == "visibility" and value == "public":
-                character = await store.get_character(int(parts[0].strip()))
-                if character:
-                    owner_chat_id = await store.get_owner_chat_id()
-                    destination = owner_chat_id or f"@{OWNER_USERNAME}"
-                    review_text = (
-                        "Public visibility request for an existing character\n\n"
-                        f"Name: {character.name}\nShort description: {character.tagline}\n"
-                        f"Backstory: {character.description}\nPersonality: {character.personality}\n"
-                        f"Scenario: {character.scenario}\nOpening message: {character.first_message}\n\n"
-                        f"Character ID: {character.id}\nCreator ID: {uid}\n18+ mode: {'enabled' if character.nsfw_enabled else 'disabled'}"
+                owner_chat_id = await store.get_owner_chat_id()
+                try:
+                    await bot.send_message(
+                        chat_id=owner_chat_id or f"@{OWNER_USERNAME}",
+                        text=f"Public visibility request\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\n18+ mode: {'ON' if character.nsfw_enabled else 'OFF'}",
+                        reply_markup=moderation_keyboard(character.id),
                     )
-                    try:
-                        await bot.send_message(
-                            chat_id=destination,
-                            text=review_text,
-                            reply_markup=moderation_keyboard(character.id),
-                        )
-                    except Exception:
-                        logger.exception("Could not deliver the public character review request to @felai")
-                await message.answer("Public visibility requested. The character stays private until @felai approves it.")
+                except Exception:
+                    logger.exception("Could not deliver public character review request")
+                await message.answer("Public visibility requested. The character remains private until approval.")
             else:
-                await message.answer(
-                    "Character updated" if changed else "Invalid field or you don't own that character"
-                )
+                await message.answer("Character updated" if changed else "Invalid field or you don't own that character")
             return
 
         if command == "/tags":
@@ -1270,11 +1400,25 @@ async def create_runtime():
             if not character or character.creator_id != uid:
                 await message.answer("Only the creator can edit these tags")
                 return
-            await store.set_tags(character.id, parts[1].split(","))
-            tags = await store.tags(character.id)
-            await message.answer(
-                "Tags saved\n" + (" ".join(f"#{tag}" for tag in tags) if tags else "No tags")
-            )
+            if character.visibility == "public" and character.publication_status == "approved":
+                try:
+                    request_id = await store.request_character_edit(uid, character.id, "tags", parts[1])
+                    owner_chat_id = await store.get_owner_chat_id()
+                    await bot.send_message(
+                        chat_id=owner_chat_id or f"@{OWNER_USERNAME}",
+                        text=f"Tag edit approval request\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\nNew tags: {parts[1][:1000]}",
+                        reply_markup=edit_review_keyboard(request_id),
+                    )
+                    await message.answer("Tag changes sent to @felai for approval.")
+                except Exception:
+                    logger.exception("Could not submit public tag edit request")
+                    await message.answer("Could not submit this tag change.")
+            else:
+                await store.set_tags(character.id, parts[1].split(","))
+                tags = await store.tags(character.id)
+                await message.answer(
+                    "Tags saved\n" + (" ".join(f"#{tag}" for tag in tags) if tags else "No tags")
+                )
             return
 
         if command == "/like":
@@ -1342,8 +1486,9 @@ async def create_runtime():
         if command == "/usage":
             count = await store.daily_message_count(uid)
             await message.answer(
-                f"You've used {count} of {DAILY_MESSAGE_LIMIT} messages today"
-                if not owner else "Your account has unlimited messages"
+                "Your account has unlimited AI replies."
+                if owner else
+                f"Today's completed AI replies: {count}/{DAILY_MESSAGE_LIMIT}. Commands, buttons, character creation and editing are free."
             )
             return
 
@@ -1403,24 +1548,26 @@ async def create_runtime():
             )
             return
 
-        if not owner and character.creator_id != "__fwapp_system__":
-            allowed, count = await store.consume_daily_message(uid, limit=DAILY_MESSAGE_LIMIT)
-            if not allowed:
-                await message.answer(
-                    "You've used all 5 roleplay messages for today\nCome back after UTC midnight",
-                    reply_markup=main_menu_keyboard(),
-                )
-                return
-
         chat_id = await store.get_chat_id(uid, active_id)
-        await store.add_chat_message(chat_id, "user", text)
+
+        async def save_user_message() -> None:
+            await store.add_chat_message(chat_id, "user", text)
+
         try:
-            answer = await generate_reply(uid, character, chat_id)
+            answer = await run_ai_request(uid, character, chat_id, owner, save_user_message)
+        except DailyLimitReached as exc:
+            await message.answer(
+                f"You've used all {DAILY_MESSAGE_LIMIT} AI replies today ({exc.count}/{DAILY_MESSAGE_LIMIT}). Commands and character editing are still free. The limit resets at 00:00 UTC.",
+                reply_markup=main_menu_keyboard(),
+            )
+            return
         except ProviderError:
             logger.exception("AI provider request failed")
             await message.answer(
-                "The AI is having trouble right now. Your message was saved. Try again in a bit"
+                "The AI is having trouble right now. Your quota was restored. Try again in a bit."
             )
+            return
+        except asyncio.CancelledError:
             return
         await store.add_chat_message(chat_id, "assistant", answer)
         await message.answer(answer, reply_markup=main_menu_keyboard())

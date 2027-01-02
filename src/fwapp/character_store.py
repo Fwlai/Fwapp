@@ -75,6 +75,12 @@ class CharacterStore:
                 await db.execute("CREATE TABLE IF NOT EXISTS user_mature_access (user_id TEXT PRIMARY KEY, confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                 await db.execute("CREATE TABLE IF NOT EXISTS character_edit_sessions (user_id TEXT PRIMARY KEY, character_id BIGINT NOT NULL, field TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                 await db.execute("CREATE TABLE IF NOT EXISTS character_edit_requests (id BIGSERIAL PRIMARY KEY, character_id BIGINT NOT NULL, creator_id TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+                await db.execute("""CREATE TABLE IF NOT EXISTS daily_usage (
+                    user_id TEXT NOT NULL,
+                    usage_date DATE NOT NULL,
+                    message_count INTEGER NOT NULL DEFAULT 0 CHECK(message_count BETWEEN 0 AND 5),
+                    PRIMARY KEY(user_id, usage_date)
+                )""")
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         async with self._connect() as db:
@@ -736,6 +742,29 @@ class CharacterStore:
             )
             row = await cursor.fetchone()
             return False, int(row[0]) if row else limit
+
+    async def refund_daily_message(self, user_id: str, usage_date: str | None = None) -> None:
+        from datetime import datetime, timezone
+
+        day = usage_date or datetime.now(timezone.utc).date().isoformat()
+        if self.database_url:
+            async with self._pool.acquire() as connection:
+                await connection.execute(
+                    """UPDATE daily_usage
+                    SET message_count = GREATEST(0, message_count - 1)
+                    WHERE user_id=$1 AND usage_date=$2::date""",
+                    user_id, day,
+                )
+            return
+
+        async with self._connect() as db:
+            await db.execute(
+                """UPDATE daily_usage
+                SET message_count = CASE WHEN message_count > 0 THEN message_count - 1 ELSE 0 END
+                WHERE user_id=? AND usage_date=?""",
+                (user_id, day),
+            )
+            await db.commit()
 
     async def daily_message_count(self, user_id: str, usage_date: str | None = None) -> int:
         from datetime import datetime, timezone
