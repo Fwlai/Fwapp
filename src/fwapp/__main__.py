@@ -85,10 +85,9 @@ def main_menu_keyboard():
     builder.button(text="My characters · Edit", callback_data="menu:mine")
     builder.button(text="Chat tools", callback_data="menu:tools")
     builder.button(text="Creator profile", callback_data="menu:profile")
-    builder.button(text="Admin review", callback_data="menu:admin")
     builder.button(text="Help", callback_data="menu:help")
     builder.button(text="Announcements", url="https://splus.ir/Fwapp")
-    builder.adjust(2, 2, 2, 1)
+    builder.adjust(2, 2, 2, 2)
     return builder.as_markup()
 
 
@@ -293,7 +292,6 @@ async def create_runtime():
                 BotCommand(command="redo", description="Redo the last character reply"),
                 BotCommand(command="create", description="Create a character"),
                 BotCommand(command="mine", description="Show your characters"),
-                BotCommand(command="admin", description="Review public character requests"),
                 BotCommand(command="help", description="Show all commands"),
                 BotCommand(command="cancel", description="Cancel the current action"),
                 BotCommand(command="usage", description="Check AI reply usage"),
@@ -545,22 +543,6 @@ async def create_runtime():
                 f"Creator profile\\nCurrent name: {name or 'Not set'}\\nCurrent bio: {bio or 'Not set'}\\n\\nSend: display name | short bio",
                 reply_markup=tools_keyboard(),
             )
-        elif action == "admin":
-            owner = await is_owner_user(callback.from_user, callback.message.chat.id)
-            if not owner:
-                await callback.answer("Only @felai can review requests", show_alert=True)
-                return
-            characters = await store.pending_public(limit=21)
-            has_next = len(characters) > 20
-            characters = characters[:20]
-            if not characters:
-                await callback.message.answer("No public characters are waiting for approval", reply_markup=tools_keyboard())
-            else:
-                details = await character_list_text(characters, store)
-                await callback.message.answer(
-                    "Pending public characters\\n\\n" + details,
-                    reply_markup=pending_keyboard(characters, 0, has_next),
-                )
         elif action == "help":
             await callback.message.answer(help_text(), reply_markup=tools_keyboard())
 
@@ -1056,7 +1038,6 @@ async def create_runtime():
             "/discover #tag  Find characters by tag\n"
             "/create  Create a character\n"
             "/cancel  Cancel the current action\n"
-            "/admin  Review public character requests (@felai only)\n"
             "/mine  Show your characters\n"
             "/chat ID  Select a character\n"
             "/tags ID tag1,tag2  Set character tags\n"
@@ -1085,8 +1066,11 @@ async def create_runtime():
         if not uid:
             return
 
-        await cancel_active_action(uid)
         owner = await is_owner(message)
+        incoming_command = text.partition(" ")[0].split("@", 1)[0].lower()
+        if incoming_command in {"/ar", "/per"} and not owner:
+            return
+        await cancel_active_action(uid)
         if owner:
             await store.set_owner_chat_id(message.chat.id)
             await store.set_owner_user_id(uid)
@@ -1331,9 +1315,8 @@ async def create_runtime():
                 await message.answer(f"{character.name} is selected", reply_markup=tools_keyboard())
             return
 
-        if command == "/admin":
+        if command == "/ar":
             if not owner:
-                await message.answer("Only @felai can use this command")
                 return
             characters = await store.pending_public(limit=21)
             has_next = len(characters) > 20
@@ -1678,6 +1661,16 @@ async def create_runtime():
         await store.add_chat_message(chat_id, "assistant", answer)
         await message.answer(answer, reply_markup=tools_keyboard())
 
+    async def clear_chat_history_every_24_hours() -> None:
+        while True:
+            await asyncio.sleep(24 * 60 * 60)
+            try:
+                cleared = await store.clear_all_chat_history()
+                logger.info("24-hour chat-history cleanup completed; removed %s messages", cleared)
+            except Exception:
+                logger.exception("24-hour chat-history cleanup failed")
+
+    asyncio.create_task(clear_chat_history_every_24_hours(), name="fwapp-chat-history-cleanup")
     return settings, bot, dispatcher
 
 
