@@ -529,3 +529,30 @@ async def test_system_default_character_does_not_count_toward_user_limit(tmp_pat
     await store.ensure_default_character()
     assert await store.character_count("__fwapp_system__") == 0
     assert await store.character_count("creator") == 0
+
+
+@pytest.mark.asyncio
+async def test_clear_all_chat_history_preserves_saved_memories_and_persona(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Mira", "Astronaut", "Backstory", "Curious",
+        "Station", "Hello", "public",
+    )
+    chat_a = await store.get_chat_id("user-a", character_id)
+    chat_b = await store.get_chat_id("user-b", character_id)
+    await store.add_chat_message(chat_a, "user", "Private conversation A")
+    await store.add_chat_message(chat_a, "assistant", "Reply A")
+    await store.add_chat_message(chat_b, "user", "Private conversation B")
+    await store.set_summary(chat_a, "Old conversation summary")
+    await store.add_memory("user-a", character_id, "Keep this memory")
+    await store.set_persona("user-a", "Keep this persona")
+
+    removed = await store.clear_all_chat_history()
+
+    assert removed == 3
+    assert await store.history(chat_a) == []
+    assert await store.history(chat_b) == []
+    assert await store.get_summary(chat_a) == ""
+    assert await store.memories("user-a", character_id) == ["Keep this memory"]
+    assert await store.get_persona("user-a") == "Keep this persona"
