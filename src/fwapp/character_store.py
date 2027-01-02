@@ -374,7 +374,7 @@ class CharacterStore:
                 else:
                     await db.execute("BEGIN IMMEDIATE")
                 count_cursor = await db.execute(
-                    "SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'",
+                    "SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private' AND publication_status!='pending'",
                     (creator_id,),
                 )
                 character_limit = 10 if premium else 3
@@ -1054,8 +1054,6 @@ class CharacterStore:
 
     async def can_create_character(self, user_id: str, visibility: str | None = None) -> bool:
         premium = await self.is_premium(user_id)
-        if premium and visibility != "private":
-            return True
         async with self._connect() as db:
             if visibility == "public":
                 cursor = await db.execute(
@@ -1066,7 +1064,7 @@ class CharacterStore:
                 count = int(row[0] if row and not hasattr(row, "keys") else (row["proposal_count"] if row else 0))
                 return count < 3
             cursor = await db.execute(
-                "SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'",
+                "SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private' AND publication_status!='pending'",
                 (user_id,),
             )
             row = await cursor.fetchone()
