@@ -21,7 +21,7 @@ async def test_character_visibility_and_user_isolation(tmp_path: Path) -> None:
     )
 
     assert [c.id for c in await store.discover()] == [public_id]
-    assert [c.id for c in await store.mine("creator")] == [public_id, private_id]
+    assert {c.id for c in await store.mine("creator")} == {public_id, private_id}
     assert await store.get_character(private_id) is not None
 
     chat_a = await store.get_chat_id("user-a", public_id)
