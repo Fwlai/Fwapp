@@ -79,6 +79,7 @@ class CharacterStore:
                 await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS prompt TEXT NOT NULL DEFAULT ''")
                 await db.execute("ALTER TABLE character_creation_drafts ADD COLUMN IF NOT EXISTS session_token TEXT NOT NULL DEFAULT ''")
                 await db.execute("CREATE TABLE IF NOT EXISTS user_mature_access (user_id TEXT PRIMARY KEY, confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+                await db.execute("CREATE TABLE IF NOT EXISTS user_premium_access (user_id TEXT PRIMARY KEY, granted_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                 await db.execute("CREATE TABLE IF NOT EXISTS character_edit_sessions (user_id TEXT PRIMARY KEY, character_id BIGINT NOT NULL, field TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                 await db.execute("CREATE TABLE IF NOT EXISTS character_edit_requests (id BIGSERIAL PRIMARY KEY, character_id BIGINT NOT NULL, creator_id TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                 await db.execute("""CREATE TABLE IF NOT EXISTS daily_usage (
@@ -178,6 +179,10 @@ class CharacterStore:
                 CREATE TABLE IF NOT EXISTS user_mature_access (
                     user_id TEXT PRIMARY KEY,
                     confirmed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS user_premium_access (
+                    user_id TEXT PRIMARY KEY,
+                    granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS character_edit_sessions (
                     user_id TEXT PRIMARY KEY,
@@ -345,6 +350,7 @@ class CharacterStore:
         publication_status: str = "approved",
         nsfw_enabled: bool = False,
         prompt: str = "",
+        premium: bool = False,
     ) -> int:
         async with self._connect() as db:
             transaction = None
@@ -355,13 +361,22 @@ class CharacterStore:
                     await db.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (creator_id,))
                 else:
                     await db.execute("BEGIN IMMEDIATE")
-                count_cursor = await db.execute(
-                    "SELECT COUNT(*) FROM characters WHERE creator_id=? AND creator_id!='__fwapp_system__'",
-                    (creator_id,),
-                )
+                if premium:
+                    count_cursor = await db.execute(
+                        "SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'",
+                        (creator_id,),
+                    )
+                    character_limit = 10 if visibility == "private" else None
+                else:
+                    count_cursor = await db.execute(
+                        "SELECT COUNT(*) FROM characters WHERE creator_id=? AND creator_id!='__fwapp_system__'",
+                        (creator_id,),
+                    )
+                    character_limit = 3
+
                 count_row = await count_cursor.fetchone()
-                if int(count_row[0] if not hasattr(count_row, "keys") else count_row["count"]) >= 3:
-                    raise CharacterLimitReached("Each user can create up to three characters. Delete one of your existing characters to create another.")
+                if character_limit is not None and int(count_row[0] if not hasattr(count_row, "keys") else count_row["count"]) >= character_limit:
+                    raise CharacterLimitReached("Character limit reached.")
 
                 character_id = 0
                 for _ in range(100):
@@ -1002,6 +1017,31 @@ class CharacterStore:
             )
             await db.commit()
             return True, character_id
+
+    async def is_premium(self, user_id: str) -> bool:
+        async with self._connect() as db:
+            cursor = await db.execute("SELECT user_id FROM user_premium_access WHERE user_id=?", (user_id,))
+            return bool(await cursor.fetchone())
+
+    async def set_premium(self, user_id: str, enabled: bool = True) -> None:
+        async with self._connect() as db:
+            if enabled:
+                await db.execute("INSERT INTO user_premium_access(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING", (str(user_id),))
+            else:
+                await db.execute("DELETE FROM user_premium_access WHERE user_id=?", (str(user_id),))
+            await db.commit()
+
+    async def can_create_character(self, user_id: str) -> bool:
+        premium = await self.is_premium(user_id)
+        async with self._connect() as db:
+            if premium:
+                cursor = await db.execute("SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'", (user_id,))
+                limit = 10
+            else:
+                cursor = await db.execute("SELECT COUNT(*) FROM characters WHERE creator_id=? AND creator_id!='__fwapp_system__'", (user_id,))
+                limit = 3
+            row = await cursor.fetchone()
+            return int(row[0] if not hasattr(row, "keys") else row["count"]) < limit
 
     async def has_mature_access(self, user_id: str) -> bool:
         async with self._connect() as db:
