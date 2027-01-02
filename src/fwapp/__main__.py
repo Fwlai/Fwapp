@@ -339,13 +339,27 @@ async def create_runtime():
         reserved = False
         try:
             if not owner:
-                reserved = True
-                allowed, count = await store.consume_daily_message(
-                    uid, limit=DAILY_MESSAGE_LIMIT, usage_date=usage_date
+                reservation_task = asyncio.create_task(
+                    store.consume_daily_message(
+                        uid, limit=DAILY_MESSAGE_LIMIT, usage_date=usage_date
+                    )
                 )
+                try:
+                    allowed, count = await asyncio.shield(reservation_task)
+                except asyncio.CancelledError:
+                    try:
+                        allowed, _ = await asyncio.shield(reservation_task)
+                    except Exception:
+                        pass
+                    else:
+                        if allowed:
+                            await asyncio.shield(
+                                store.refund_daily_message(uid, usage_date=usage_date)
+                            )
+                    raise
                 if not allowed:
-                    reserved = False
                     raise DailyLimitReached(count)
+                reserved = True
             if before_generate is not None:
                 await before_generate()
             answer = await generate_reply(uid, character, chat_id)
@@ -579,11 +593,6 @@ async def create_runtime():
             )
             return
         chat_id = await store.get_chat_id(uid, active_id)
-        if action == "usage":
-            count = await store.daily_message_count(uid)
-            await callback.answer()
-            await callback.message.answer(f"Today's roleplay messages: {count}/{DAILY_MESSAGE_LIMIT}", reply_markup=tools_keyboard())
-            return
         if action == "memory":
             memories = await store.memories(uid, active_id)
             await callback.answer()
@@ -998,7 +1007,7 @@ async def create_runtime():
             "/discover [query]  Find public characters\n"
             "/discover #tag  Find characters by tag\n"
             "/create  Create a character\n"
-            "/cancel  Cancel character creation\n"
+            "/cancel  Cancel the current action\n"
             "/admin  Review public character requests (@felai only)\n"
             "/mine  Show your characters\n"
             "/chat ID  Select a character\n"
@@ -1017,7 +1026,8 @@ async def create_runtime():
             "Most actions are available from the glass-button menus.\n"
             "/editchar ID | nsfw | on/off  Legacy text command for mature mode\n"
             "/delete ID  Legacy text command\n"
-            "/usage  Check your daily message limit"
+            "/usage  Check your daily AI reply limit\n"
+            "/terms  Read privacy and usage terms"
         )
 
     @dispatcher.message()
