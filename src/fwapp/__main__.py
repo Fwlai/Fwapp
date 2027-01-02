@@ -1663,16 +1663,6 @@ async def create_runtime():
         await store.add_chat_message(chat_id, "assistant", answer)
         await message.answer(answer, reply_markup=tools_keyboard())
 
-    async def clear_chat_history_every_24_hours() -> None:
-        while True:
-            await asyncio.sleep(24 * 60 * 60)
-            try:
-                cleared = await store.clear_all_chat_history()
-                logger.info("24-hour chat-history cleanup completed; removed %s messages", cleared)
-            except Exception:
-                logger.exception("24-hour chat-history cleanup failed")
-
-    asyncio.create_task(clear_chat_history_every_24_hours(), name="fwapp-chat-history-cleanup")
     return settings, bot, dispatcher
 
 
