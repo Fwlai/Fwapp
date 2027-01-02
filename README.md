@@ -42,7 +42,7 @@ Fwapp is a multilingual AI character chat and roleplay bot for Soroush Plus, ins
 - `/regenerate` - regenerate the latest character reply
 - `/undo` - remove the latest user turn and reply
 - `/reset` - clear the active chat history and its continuity summary
-- `/delete <id>` - delete a character you created (or any character as @felai)\n- `/terms` - read the Terms of Service\n- `/usage` - check today's AI chat message count
+- `/delete <id>` - delete a character you created (or any character as @felai)\n- `/usage` - check today's AI chat message count
 - `/cancel` - cancel an in-progress guided character creation
 
 Guided creation asks for each field in order and saves progress between messages, then asks whether mature 18+ roleplay should be enabled. `default model` is a built-in public assistant for ordinary everyday questions. Mature mode permits the model to write consensual adult fictional roleplay in direct language; it is restricted to users who confirm they are 18 or older. Provider-level model and API safeguards may still apply. Starting another menu action or selecting a character cancels the active creation flow; stale inline buttons cannot finish a replaced session. Public characters remain private while pending and are sent to @felai for approval before appearing in discovery. Only the character creator or @felai can delete a character. You can cancel creation with `/cancel`. For faster creation, the one-message format is still supported and uses seven pipe-separated fields:
