@@ -481,7 +481,10 @@ async def test_legacy_character_id_migration(tmp_path: Path) -> None:
         chat_cursor = await db.execute("SELECT character_id FROM character_chats WHERE user_id='creator'")
         active_cursor = await db.execute("SELECT character_id FROM active_characters WHERE user_id='creator'")
         memory_cursor = await db.execute("SELECT character_id FROM character_memories WHERE user_id='creator'")
+        chat_character_id = int((await chat_cursor.fetchone())[0])
+        active_character_id = int((await active_cursor.fetchone())[0])
+        memory_character_id = int((await memory_cursor.fetchone())[0])
     assert 10000 <= new_id <= 99999
-    assert int((await chat_cursor.fetchone())[0]) == new_id
-    assert int((await active_cursor.fetchone())[0]) == new_id
-    assert int((await memory_cursor.fetchone())[0]) == new_id
+    assert chat_character_id == new_id
+    assert active_character_id == new_id
+    assert memory_character_id == new_id
