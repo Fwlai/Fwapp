@@ -334,7 +334,7 @@ async def create_runtime():
         usage_date = datetime.now(timezone.utc).date().isoformat()
         reserved = False
         try:
-            if not owner:
+            if not owner and not await store.is_premium(uid):
                 reservation_task = asyncio.create_task(
                     store.consume_daily_message(
                         uid, limit=DAILY_MESSAGE_LIMIT, usage_date=usage_date
@@ -381,9 +381,9 @@ async def create_runtime():
         if len(draft) != 6 or visibility not in {"public", "private"}:
             await message.answer("I couldn't finish that character. Please try /create again")
             return
-        if await store.character_count(uid) >= 3:
+        if not await store.can_create_character(uid):
             await message.answer(
-                "You can create up to three characters. Delete one of your existing characters before creating another.",
+                "You have reached your character limit. Delete one of your existing characters before creating another.",
                 reply_markup=tools_keyboard(),
             )
             return
@@ -396,6 +396,7 @@ async def create_runtime():
         try:
             character_id = await store.create_character(
                 creator_id=uid,
+                premium=await store.is_premium(uid),
                 name=draft[0],
                 tagline=draft[1],
                 description=draft[2],
@@ -408,7 +409,7 @@ async def create_runtime():
             )
         except CharacterLimitReached:
             await message.answer(
-                "You can create up to three characters. Delete one of your existing characters before creating another.",
+                "You have reached your character limit. Delete one of your existing characters before creating another.",
                 reply_markup=tools_keyboard(),
             )
             return
@@ -455,7 +456,7 @@ async def create_runtime():
         await callback.answer()
         await start_new_action(uid)
         if action == "home":
-            await callback.message.answer(WELCOME, reply_markup=tools_keyboard())
+            await callback.message.answer(WELCOME, reply_markup=main_menu_keyboard())
         elif action == "default":
             character_id = await store.ensure_default_character()
             await store.set_active_character(uid, character_id)
@@ -484,9 +485,9 @@ async def create_runtime():
                     reply_markup=character_keyboard(characters, uid, owner, "discover", 0, has_next),
                 )
         elif action == "create":
-            if await store.character_count(uid) >= 3:
+            if not await store.can_create_character(uid):
                 await callback.message.answer(
-                    "You can create up to three characters. Delete one of your existing characters before creating another.",
+                    "You have reached your character limit. Delete one of your existing characters before creating another.",
                     reply_markup=tools_keyboard(),
                 )
                 return
@@ -1076,6 +1077,12 @@ async def create_runtime():
                 elif action == "remember":
                     await store.add_memory(uid, character_id, text[:2000])
                     await message.answer("Memory saved for this character", reply_markup=tools_keyboard())
+                elif action == "per":
+                    if not owner or not text.isdigit():
+                        await message.answer("Not authorized or invalid numeric user ID.")
+                        return
+                    await store.set_premium(text, True)
+                    await message.answer(f"Premium access enabled for {text}.")
                 elif action == "profile":
                     parts = text.split("|", 1)
                     if len(parts) != 2 or not parts[0].strip():
@@ -1151,7 +1158,14 @@ async def create_runtime():
             await store.clear_edit_session(uid)
 
         if command == "/start":
-            await message.answer(WELCOME, reply_markup=tools_keyboard())
+            await message.answer(WELCOME, reply_markup=main_menu_keyboard())
+            return
+
+        if command == "/per":
+            if not owner:
+                return
+            await store.set_edit_session(uid, 0, "user:per")
+            await message.answer("Send the numeric Soroush user ID.")
             return
 
         if not text:
@@ -1533,7 +1547,7 @@ async def create_runtime():
             count = await store.daily_message_count(uid)
             await message.answer(
                 "Your account has unlimited AI replies."
-                if owner else
+                if owner or await store.is_premium(uid) else
                 f"Today's completed AI replies: {count}/{DAILY_MESSAGE_LIMIT}. Commands, buttons, character creation and editing are free."
             )
             return
