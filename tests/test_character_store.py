@@ -150,6 +150,28 @@ async def test_publication_requires_admin_approval_and_creator_can_delete(tmp_pa
     assert await store.get_character(pending_id) is None
 
 
+
+@pytest.mark.asyncio
+async def test_declined_publication_permanently_removes_character_and_related_data(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        "creator", "Declined Mira", "Tagline", "Backstory", "Personality",
+        "Scenario", "Hello", "private", publication_status="pending",
+    )
+    chat_id = await store.get_chat_id("reader", character_id)
+    await store.add_chat_message(chat_id, "user", "Temporary chat")
+    await store.add_memory("reader", character_id, "Temporary memory")
+    await store.set_tags(character_id, ["temporary"])
+
+    assert await store.review_publication(character_id, approved=False)
+    assert await store.get_character(character_id) is None
+    assert await store.discover() == []
+    assert await store.history(chat_id) == []
+    assert await store.memories("reader", character_id) == []
+    assert await store.tags(character_id) == []
+    assert not await store.review_publication(character_id, approved=False)
+
 @pytest.mark.asyncio
 async def test_admin_can_delete_any_character_and_public_lists_are_paginated(tmp_path: Path) -> None:
     store = CharacterStore(tmp_path / "fwapp.sqlite3")
