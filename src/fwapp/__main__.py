@@ -733,7 +733,7 @@ async def create_runtime():
             if field == "nsfw":
                 await callback.answer()
                 await callback.message.answer(
-                    f"NSFW / 18+ mode: {'🔞 ON' if character.nsfw_enabled else '💬 OFF'}.",
+                    f"NSFW / 18+ mode: {'🔞 ON' if character.nsfw_enabled else 'OFF'}.",
                     reply_markup=edit_value_keyboard(character_id, field, character.nsfw_enabled),
                 )
                 return
@@ -1400,7 +1400,7 @@ async def create_runtime():
             updated_character = await store.get_character(character_id) if changed else None
             if changed and field == "nsfw":
                 await message.answer(
-                    f"NSFW / 18+ mode is now {'🔞 ON' if updated_character and updated_character.nsfw_enabled else '💬 OFF'}."
+                    f"NSFW / 18+ mode is now {'🔞 ON' if updated_character and updated_character.nsfw_enabled else 'OFF'}."
                 )
                 return
             if changed and field == "visibility" and value == "public":
