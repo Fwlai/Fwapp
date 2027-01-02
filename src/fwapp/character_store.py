@@ -343,23 +343,57 @@ class CharacterStore:
         prompt: str = "",
     ) -> int:
         async with self._connect() as db:
-            character_id = 0
-            for _ in range(100):
-                candidate = secrets.randbelow(90000) + 10000
-                exists = await db.execute("SELECT id FROM characters WHERE id=?", (candidate,))
-                if not await exists.fetchone():
-                    character_id = candidate
-                    break
-            if not character_id:
-                raise RuntimeError("Could not allocate a unique five-digit character ID")
-            await db.execute(
-                """INSERT INTO characters
-                (id,creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled,prompt)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (character_id,creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled,prompt),
+            transaction = None
+            try:
+                if self.database_url:
+                    transaction = db.connection.transaction()
+                    await transaction.start()
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (creator_id,))
+                else:
+                    await db.execute("BEGIN IMMEDIATE")
+                count_cursor = await db.execute(
+                    "SELECT COUNT(*) FROM characters WHERE creator_id=? AND creator_id!='__fwapp_system__'",
+                    (creator_id,),
+                )
+                count_row = await count_cursor.fetchone()
+                if int(count_row[0] if not hasattr(count_row, "keys") else count_row["count"]) >= 3:
+                    raise CharacterLimitReached("Each user can create up to three characters. Delete one of your existing characters to create another.")
+
+                character_id = 0
+                for _ in range(100):
+                    candidate = secrets.randbelow(90000) + 10000
+                    exists = await db.execute("SELECT id FROM characters WHERE id=?", (candidate,))
+                    if not await exists.fetchone():
+                        character_id = candidate
+                        break
+                if not character_id:
+                    raise RuntimeError("Could not allocate a unique five-digit character ID")
+                await db.execute(
+                    """INSERT INTO characters
+                    (id,creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled,prompt)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (character_id,creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled,prompt),
+                )
+                await db.commit()
+                if transaction is not None:
+                    await transaction.commit()
+                return character_id
+            except Exception:
+                if transaction is not None:
+                    await transaction.rollback()
+                else:
+                    await db.rollback()
+                raise
+
+    async def character_count(self, creator_id: str) -> int:
+        async with self._connect() as db:
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM characters WHERE creator_id=? AND creator_id!='__fwapp_system__'",
+                (creator_id,),
             )
-            await db.commit()
-            return character_id
+            row = await cursor.fetchone()
+        return int(row[0] if not hasattr(row, "keys") else row["count"])
+
 
     async def ensure_default_character(self) -> int:
         await self.ensure_five_digit_ids()
