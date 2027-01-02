@@ -195,14 +195,6 @@ def adult_access_keyboard(character_id: int):
     return builder.as_markup()
 
 
-def moderation_keyboard(character_id: int):
-    builder = InlineKeyboardBuilder()
-    builder.button(text="Approve public", callback_data=f"review:approve:{character_id}")
-    builder.button(text="Reject", callback_data=f"review:reject:{character_id}")
-    builder.adjust(2)
-    return builder.as_markup()
-
-
 def delete_confirmation_keyboard(character_id: int):
     builder = InlineKeyboardBuilder()
     builder.button(text="Confirm delete", callback_data=f"delete:confirm:{character_id}")
@@ -465,7 +457,6 @@ async def create_runtime():
                 await bot.send_message(
                     chat_id=destination,
                     text=review_text,
-                    reply_markup=moderation_keyboard(character_id),
                 )
             except Exception:
                 logger.exception("Could not deliver the public character review request to @felai")
@@ -1515,7 +1506,6 @@ async def create_runtime():
                     await bot.send_message(
                         chat_id=owner_chat_id or f"@{OWNER_USERNAME}",
                         text=f"Public visibility request\nCharacter: {character.name}\nID: {character.id}\nCreator: {uid}\n18+ mode: {'ON' if character.nsfw_enabled else 'OFF'}",
-                        reply_markup=moderation_keyboard(character.id),
                     )
                 except Exception:
                     logger.exception("Could not deliver public character review request")
