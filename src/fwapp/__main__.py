@@ -108,17 +108,10 @@ def character_keyboard(characters, uid: str, owner: bool = False, page_kind: str
 
 def tools_keyboard():
     builder = InlineKeyboardBuilder()
-    builder.button(text="Undo last turn", callback_data="tool:undo")
-    builder.button(text="Edit last message", callback_data="tool:edit")
-    builder.button(text="Regenerate reply", callback_data="tool:regenerate")
-    builder.button(text="Saved memories", callback_data="tool:memory")
-    builder.button(text="Save a memory", callback_data="tool:remember")
-    builder.button(text="Set my persona", callback_data="tool:persona")
-    builder.button(text="Clear chat history", callback_data="tool:reset")
-    builder.button(text="Creator profile", callback_data="tool:profile")
-    builder.button(text="Message usage", callback_data="tool:usage")
-    builder.button(text="Main menu", callback_data="menu:home")
-    builder.adjust(2, 2, 2, 2, 1)
+    builder.button(text="Undo", callback_data="tool:undo")
+    builder.button(text="Redo", callback_data="tool:redo")
+    builder.button(text="Reset", callback_data="tool:reset")
+    builder.adjust(3)
     return builder.as_markup()
 
 
@@ -137,7 +130,8 @@ def edit_fields_keyboard(character_id: int, nsfw_enabled: bool = False):
         ("Name", "name"), ("Short description", "tagline"),
         ("Backstory", "description"), ("Personality", "personality"),
         ("Scenario", "scenario"), ("Opening message", "first_message"),
-        (nsfw_label, "nsfw"), ("Visibility", "visibility"), ("Tags", "tags"),
+        ("System prompt", "prompt"), (nsfw_label, "nsfw"),
+        ("Visibility", "visibility"), ("Tags", "tags"),
     ]
     for label, field in labels:
         builder.button(text=label, callback_data=f"edit:field:{character_id}:{field}")
@@ -268,6 +262,8 @@ async def create_runtime():
             [
                 BotCommand(command="start", description="Open the main menu"),
                 BotCommand(command="discover", description="Find public characters"),
+                BotCommand(command="search", description="Find a character by five-digit ID"),
+                BotCommand(command="redo", description="Redo the last character reply"),
                 BotCommand(command="create", description="Create a character"),
                 BotCommand(command="mine", description="Show your characters"),
                 BotCommand(command="admin", description="Review public character requests"),
@@ -428,12 +424,12 @@ async def create_runtime():
                 f"{draft[0]} is ready and selected\nID: {character_id}\n"
                 "Publication status: Pending admin approval. It will stay private until approved.\n\n"
                 f"{draft[5]}",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
         else:
             await message.answer(
                 f"{draft[0]} is ready and selected\nID: {character_id}\nVisibility: private\n\n{draft[5]}",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
 
     @dispatcher.callback_query(F.data.startswith("menu:"))
@@ -446,7 +442,7 @@ async def create_runtime():
         await callback.answer()
         await start_new_action(uid)
         if action == "home":
-            await callback.message.answer(WELCOME, reply_markup=main_menu_keyboard())
+            await callback.message.answer(WELCOME, reply_markup=tools_keyboard())
         elif action == "default":
             character_id = await store.ensure_default_character()
             await store.set_active_character(uid, character_id)
@@ -455,9 +451,9 @@ async def create_runtime():
             character = await store.get_character(character_id)
             if not history and character and character.first_message:
                 await store.add_chat_message(chat_id, "assistant", character.first_message)
-                await callback.message.answer(character.first_message, reply_markup=main_menu_keyboard())
+                await callback.message.answer(character.first_message, reply_markup=tools_keyboard())
             else:
-                await callback.message.answer("default model is selected", reply_markup=main_menu_keyboard())
+                await callback.message.answer("default model is selected", reply_markup=tools_keyboard())
         elif action == "discover":
             owner = await is_owner_user(callback.from_user, callback.message.chat.id)
             characters = await store.discover(limit=21)
@@ -466,7 +462,7 @@ async def create_runtime():
             if not characters:
                 await callback.message.answer(
                     "No public characters yet. Be the first to create one",
-                    reply_markup=main_menu_keyboard(),
+                    reply_markup=tools_keyboard(),
                 )
             else:
                 details = await character_list_text(characters, store)
@@ -486,7 +482,7 @@ async def create_runtime():
             if not characters:
                 await callback.message.answer(
                     "You haven't created any characters yet",
-                    reply_markup=main_menu_keyboard(),
+                    reply_markup=tools_keyboard(),
                 )
             else:
                 details = await character_list_text(characters, store)
@@ -501,7 +497,7 @@ async def create_runtime():
             await store.set_edit_session(uid, 0, "user:profile")
             await callback.message.answer(
                 f"Creator profile\\nCurrent name: {name or 'Not set'}\\nCurrent bio: {bio or 'Not set'}\\n\\nSend: display name | short bio",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
         elif action == "admin":
             owner = await is_owner_user(callback.from_user, callback.message.chat.id)
@@ -512,7 +508,7 @@ async def create_runtime():
             has_next = len(characters) > 20
             characters = characters[:20]
             if not characters:
-                await callback.message.answer("No public characters are waiting for approval", reply_markup=main_menu_keyboard())
+                await callback.message.answer("No public characters are waiting for approval", reply_markup=tools_keyboard())
             else:
                 details = await character_list_text(characters, store)
                 await callback.message.answer(
@@ -520,7 +516,7 @@ async def create_runtime():
                     reply_markup=pending_keyboard(characters, 0, has_next),
                 )
         elif action == "help":
-            await callback.message.answer(help_text(), reply_markup=main_menu_keyboard())
+            await callback.message.answer(help_text(), reply_markup=tools_keyboard())
 
     @dispatcher.callback_query(F.data.startswith("page:"))
     async def page_callback(callback: CallbackQuery) -> None:
@@ -601,42 +597,43 @@ async def create_runtime():
                 reply_markup=tools_keyboard(),
             )
             return
-        if action in {"remember", "persona", "profile", "edit"}:
+        if action in {"remember", "persona", "profile"}:
             await store.set_edit_session(uid, active_id, f"user:{action}")
             await callback.answer()
             prompts = {
                 "remember": "Send the memory you want to save.",
                 "persona": "Send your persona text.",
                 "profile": "Send your creator profile as Display name | About you.",
-                "edit": "Send the replacement text for your last message.",
             }
             await callback.message.answer(prompts[action])
             return
         if action == "reset":
             await callback.answer()
-            await callback.message.answer(
-                "Clear this character's chat history? Saved memories will stay.",
-                reply_markup=reset_confirmation_keyboard(),
-            )
+            await callback.message.answer("Reset this chat and its conversation context?", reply_markup=reset_confirmation_keyboard())
+            return
+        if action == "reset-cancel":
+            await callback.answer("Cancelled")
             return
         if action == "reset-confirm":
             await store.reset_chat(chat_id)
-            await callback.answer("Chat history cleared")
-            await callback.message.answer("Chat history cleared. Saved memories remain.", reply_markup=tools_keyboard())
+            await callback.answer("Reset")
+            await callback.message.answer("Chat reset.", reply_markup=tools_keyboard())
             return
         if action == "undo":
             changed = await store.remove_last_turn(chat_id)
-            await callback.answer("Done" if changed else "Nothing to undo")
-            await callback.message.answer("Last turn removed" if changed else "Nothing to undo", reply_markup=tools_keyboard())
+            if changed and not await is_owner_user(callback.from_user, callback.message.chat.id):
+                await store.refund_daily_message(uid)
+            await callback.answer("Undone" if changed else "Nothing to undo")
+            await callback.message.answer("Last turn undone." if changed else "Nothing to undo.", reply_markup=tools_keyboard())
             return
-        if action == "regenerate":
+        if action in {"redo", "regenerate"}:
             async def remove_previous_reply() -> None:
                 if not await store.remove_last_assistant_message(chat_id):
                     raise MissingChatTurn()
             try:
                 answer = await run_ai_request(
                     uid, character, chat_id,
-                    owner=await is_owner_user(callback.from_user, callback.message.chat.id),
+                    owner=True,
                     before_generate=remove_previous_reply,
                 )
             except DailyLimitReached as exc:
@@ -743,12 +740,13 @@ async def create_runtime():
                     reply_markup=edit_value_keyboard(character_id, field, character.visibility == "public"),
                 )
                 return
-            if field not in {"name", "tagline", "description", "personality", "scenario", "first_message"}:
+            if field not in {"name", "tagline", "description", "personality", "scenario", "first_message", "prompt"}:
                 await callback.answer("Unknown field", show_alert=True)
                 return
             await store.set_edit_session(uid, character_id, field)
             await callback.answer()
-            await callback.message.answer(f"Send the new value for {field.replace('_', ' ')}. Send /cancel to stop.")
+            prompt_label = "full system prompt / creator instructions" if field == "prompt" else field.replace("_", " ")
+            await callback.message.answer(f"Send the new {prompt_label}. Send /cancel to stop.")
             return
         if parts[1] == "set" and len(parts) == 5:
             field, value = parts[3], parts[4]
@@ -952,12 +950,12 @@ async def create_runtime():
             await store.add_chat_message(chat_id, "assistant", character.first_message)
             await callback.message.answer(
                 f"{character.name}\n\n{character.first_message}",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
         else:
             await callback.message.answer(
                 f"{character.name} is selected",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
 
     @dispatcher.callback_query(F.data.startswith("pick:"))
@@ -993,12 +991,12 @@ async def create_runtime():
             await store.add_chat_message(chat_id, "assistant", character.first_message)
             await callback.message.answer(
                 f"{character.name}\n\n{character.first_message}",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
         else:
             await callback.message.answer(
                 f"{character.name} is selected\nSend your next message whenever you're ready",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
 
     def help_text() -> str:
@@ -1067,7 +1065,7 @@ async def create_runtime():
                     chat_id = await store.get_chat_id(uid, character_id)
                     character = await store.get_character(character_id)
                     if not character:
-                        await message.answer("Character unavailable.", reply_markup=main_menu_keyboard())
+                        await message.answer("Character unavailable.", reply_markup=tools_keyboard())
                         return
                     try:
                         answer = await run_ai_request(
@@ -1093,11 +1091,11 @@ async def create_runtime():
                 return
             if field == "report":
                 await store.report_character(uid, character_id, text)
-                await message.answer("Report submitted. Thank you.", reply_markup=main_menu_keyboard())
+                await message.answer("Report submitted. Thank you.", reply_markup=tools_keyboard())
                 return
             character = await store.get_character(character_id)
             if not character or character.creator_id != uid:
-                await message.answer("This edit session is no longer available", reply_markup=main_menu_keyboard())
+                await message.answer("This edit session is no longer available", reply_markup=tools_keyboard())
                 return
             if character.visibility == "public" and character.publication_status == "approved":
                 try:
@@ -1109,10 +1107,10 @@ async def create_runtime():
                         text=f"Edit approval request for public character\\nCharacter: {character.name}\\nID: {character.id}\\nCreator: {uid}\\nField: {field}\\nNew value: {text[:2500]}",
                         reply_markup=edit_review_keyboard(request_id),
                     )
-                    await message.answer("Edit sent to @felai for approval. The public version remains unchanged until approval.", reply_markup=main_menu_keyboard())
+                    await message.answer("Edit sent to @felai for approval. The public version remains unchanged until approval.", reply_markup=tools_keyboard())
                 except Exception:
                     logger.exception("Could not submit public character edit request")
-                    await message.answer("Could not submit this edit. Please try again.", reply_markup=main_menu_keyboard())
+                    await message.answer("Could not submit this edit. Please try again.", reply_markup=tools_keyboard())
             else:
                 changed = await store.update_character_field(uid, character_id, field, text)
                 refreshed = await store.get_character(character_id)
@@ -1131,19 +1129,40 @@ async def create_runtime():
             await store.clear_edit_session(uid)
 
         if command == "/start":
-            await message.answer(WELCOME, reply_markup=main_menu_keyboard())
+            await message.answer(WELCOME, reply_markup=tools_keyboard())
             return
 
         if not text:
             if message.content_type != "unknown":
                 await message.answer(
                     "I received your file or media. Text chat is supported right now",
-                    reply_markup=main_menu_keyboard(),
+                    reply_markup=tools_keyboard(),
                 )
             return
 
         if command.startswith("/") and command == "/help":
-            await message.answer(help_text(), reply_markup=main_menu_keyboard())
+            await message.answer(help_text(), reply_markup=tools_keyboard())
+            return
+
+        if command == "/search":
+            if not argument.isdigit() or len(argument) != 5:
+                await message.answer("Use /search 54978 with a five-digit character ID.")
+                return
+            character = await store.get_character(int(argument))
+            if not character:
+                await message.answer("Character not found.")
+                return
+            if character.nsfw_enabled and not await store.has_mature_access(uid):
+                await message.answer("This character is for adults only.", reply_markup=adult_access_keyboard(character.id))
+                return
+            await store.set_active_character(uid, character.id)
+            chat_id = await store.get_chat_id(uid, character.id)
+            history = await store.history(chat_id, 1)
+            if not history and character.first_message:
+                await store.add_chat_message(chat_id, "assistant", character.first_message)
+                await message.answer(f"{character.name}\\n\\n{character.first_message}", reply_markup=tools_keyboard())
+            else:
+                await message.answer(f"{character.name} selected.", reply_markup=tools_keyboard())
             return
 
         if command == "/discover":
@@ -1153,7 +1172,7 @@ async def create_runtime():
             if not characters:
                 await message.answer(
                     "No matching public characters found",
-                    reply_markup=main_menu_keyboard(),
+                    reply_markup=tools_keyboard(),
                 )
             else:
                 details = await character_list_text(characters, store)
@@ -1169,7 +1188,7 @@ async def create_runtime():
         if command == "/cancel":
             await store.delete_creation_draft(uid)
             await store.clear_edit_session(uid)
-            await message.answer("Current action cancelled", reply_markup=main_menu_keyboard())
+            await message.answer("Current action cancelled", reply_markup=tools_keyboard())
             return
 
         if command == "/terms":
@@ -1180,7 +1199,7 @@ async def create_runtime():
                 "Only requests to publish a character or edit an already-public character "
                 "are sent to @felai for moderation. Do not share passwords or highly sensitive information. "
                 "AI replies are generated by the configured provider and may be inaccurate.",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
             return
 
@@ -1214,7 +1233,7 @@ async def create_runtime():
             has_next = len(characters) > 20
             characters = characters[:20]
             if not characters:
-                await message.answer("You haven't created any characters yet", reply_markup=main_menu_keyboard())
+                await message.answer("You haven't created any characters yet", reply_markup=tools_keyboard())
             else:
                 details = await character_list_text(characters, store)
                 await message.answer(
@@ -1246,10 +1265,10 @@ async def create_runtime():
                 await store.add_chat_message(chat_id, "assistant", character.first_message)
                 await message.answer(
                     f"{character.name}\n\n{character.first_message}",
-                    reply_markup=main_menu_keyboard(),
+                    reply_markup=tools_keyboard(),
                 )
             else:
-                await message.answer(f"{character.name} is selected", reply_markup=main_menu_keyboard())
+                await message.answer(f"{character.name} is selected", reply_markup=tools_keyboard())
             return
 
         if command == "/admin":
@@ -1281,7 +1300,7 @@ async def create_runtime():
         active_id = await store.get_active_character(uid)
         if command in {"/remember", "/memory", "/reset"}:
             if not active_id:
-                await message.answer("Pick a character first", reply_markup=main_menu_keyboard())
+                await message.answer("Pick a character first", reply_markup=tools_keyboard())
                 return
             chat_id = await store.get_chat_id(uid, active_id)
             if command == "/remember":
@@ -1301,9 +1320,9 @@ async def create_runtime():
             await message.answer("Chat history cleared. Saved memories are still here")
             return
 
-        if command in {"/regenerate", "/edit", "/undo"}:
+        if command in {"/redo", "/regenerate", "/edit", "/undo"}:
             if not active_id:
-                await message.answer("Pick a character first", reply_markup=main_menu_keyboard())
+                await message.answer("Pick a character first", reply_markup=tools_keyboard())
                 return
             chat_id = await store.get_chat_id(uid, active_id)
             character = await store.get_character(active_id)
@@ -1318,7 +1337,9 @@ async def create_runtime():
                 return
             if command == "/undo":
                 changed = await store.remove_last_turn(chat_id)
-                await message.answer("Last turn removed" if changed else "Nothing to undo")
+                if changed and not owner:
+                    await store.refund_daily_message(uid)
+                await message.answer("Last turn undone." if changed else "Nothing to undo.", reply_markup=tools_keyboard())
                 return
             async def prepare_rewrite() -> None:
                 if command == "/edit":
@@ -1330,11 +1351,11 @@ async def create_runtime():
                 if not changed:
                     raise MissingChatTurn()
             try:
-                answer = await run_ai_request(uid, character, chat_id, owner, prepare_rewrite)
+                answer = await run_ai_request(uid, character, chat_id, True if command in {"/redo", "/regenerate"} else owner, prepare_rewrite)
             except DailyLimitReached as exc:
                 await message.answer(
                     f"You've used {exc.count}/{DAILY_MESSAGE_LIMIT} AI replies today. Commands and character editing are free.",
-                    reply_markup=main_menu_keyboard(),
+                    reply_markup=tools_keyboard(),
                 )
                 return
             except MissingChatTurn:
@@ -1350,7 +1371,7 @@ async def create_runtime():
             except asyncio.CancelledError:
                 return
             await store.add_chat_message(chat_id, "assistant", answer)
-            await message.answer(answer, reply_markup=main_menu_keyboard())
+            await message.answer(answer, reply_markup=tools_keyboard())
             return
 
         if command == "/editchar":
@@ -1540,7 +1561,7 @@ async def create_runtime():
         if not active_id:
             await message.answer(
                 "Pick a character to start chatting",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
             return
 
@@ -1548,7 +1569,7 @@ async def create_runtime():
         if not character:
             await message.answer(
                 "Your active character is no longer available. Pick another one",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
             return
         if character.nsfw_enabled and not await store.has_mature_access(uid):
@@ -1568,7 +1589,7 @@ async def create_runtime():
         except DailyLimitReached as exc:
             await message.answer(
                 f"You've used all {DAILY_MESSAGE_LIMIT} AI replies today ({exc.count}/{DAILY_MESSAGE_LIMIT}). Commands and character editing are still free. The limit resets at 00:00 UTC.",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=tools_keyboard(),
             )
             return
         except ProviderError:
@@ -1580,7 +1601,7 @@ async def create_runtime():
         except asyncio.CancelledError:
             return
         await store.add_chat_message(chat_id, "assistant", answer)
-        await message.answer(answer, reply_markup=main_menu_keyboard())
+        await message.answer(answer, reply_markup=tools_keyboard())
 
     return settings, bot, dispatcher
 

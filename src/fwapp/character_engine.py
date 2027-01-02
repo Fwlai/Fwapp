@@ -14,6 +14,7 @@ class Character:
     visibility: str
     publication_status: str = "approved"
     nsfw_enabled: bool = False
+    prompt: str = ""
 
 
 def build_character_prompt(
@@ -53,6 +54,8 @@ Short description: {character.tagline}
 Background and details: {character.description}
 Personality and speaking style: {character.personality}
 Current scenario: {character.scenario}
+Creator's additional system instructions:
+{character.prompt.strip() or "No additional instructions."}
 
 USER PERSONA
 {persona_block}

@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+import secrets
 import aiosqlite
 
 from fwapp.character_engine import Character
@@ -71,6 +72,7 @@ class CharacterStore:
                 if await cursor.fetchone() is None: raise RuntimeError('Supabase database check failed')
                 await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS publication_status TEXT NOT NULL DEFAULT 'approved'")
                 await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS nsfw_enabled BOOLEAN NOT NULL DEFAULT FALSE")
+                await db.execute("ALTER TABLE characters ADD COLUMN IF NOT EXISTS prompt TEXT NOT NULL DEFAULT ''")
                 await db.execute("ALTER TABLE character_creation_drafts ADD COLUMN IF NOT EXISTS session_token TEXT NOT NULL DEFAULT ''")
                 await db.execute("CREATE TABLE IF NOT EXISTS user_mature_access (user_id TEXT PRIMARY KEY, confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now())")
                 await db.execute("CREATE TABLE IF NOT EXISTS character_edit_sessions (user_id TEXT PRIMARY KEY, character_id BIGINT NOT NULL, field TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())")
@@ -99,6 +101,7 @@ class CharacterStore:
                     publication_status TEXT NOT NULL DEFAULT 'approved'
                         CHECK(publication_status IN ('pending', 'approved', 'rejected')),
                     nsfw_enabled INTEGER NOT NULL DEFAULT 0 CHECK(nsfw_enabled IN (0, 1)),
+                    prompt TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS idx_characters_visibility
@@ -203,6 +206,8 @@ class CharacterStore:
                 await db.execute("ALTER TABLE characters ADD COLUMN publication_status TEXT NOT NULL DEFAULT 'approved'")
             if "nsfw_enabled" not in character_columns:
                 await db.execute("ALTER TABLE characters ADD COLUMN nsfw_enabled INTEGER NOT NULL DEFAULT 0")
+            if "prompt" not in character_columns:
+                await db.execute("ALTER TABLE characters ADD COLUMN prompt TEXT NOT NULL DEFAULT ''")
             cursor = await db.execute("PRAGMA table_info(character_creation_drafts)")
             draft_columns = {row[1] for row in await cursor.fetchall()}
             if "session_token" not in draft_columns:
@@ -287,7 +292,31 @@ class CharacterStore:
             first_message=row["first_message"], visibility=row["visibility"],
             publication_status=row["publication_status"],
             nsfw_enabled=bool(row["nsfw_enabled"]),
+            prompt=row["prompt"] if "prompt" in row.keys() else "",
         )
+
+
+    async def ensure_five_digit_ids(self) -> None:
+        async with self._connect() as db:
+            cursor = await db.execute("SELECT id FROM characters ORDER BY id")
+            rows = await cursor.fetchall()
+            for row in rows:
+                old_id = int(row[0])
+                if 10000 <= old_id <= 99999:
+                    continue
+                new_id = 0
+                for _ in range(200):
+                    candidate = secrets.randbelow(90000) + 10000
+                    exists = await db.execute("SELECT id FROM characters WHERE id=?", (candidate,))
+                    if not await exists.fetchone():
+                        new_id = candidate
+                        break
+                if not new_id:
+                    raise RuntimeError("Could not migrate character to a unique five-digit ID")
+                for table in ("character_chats", "active_characters", "character_memories", "character_tags", "character_edit_requests", "character_edit_sessions"):
+                    await db.execute(f"UPDATE {table} SET character_id=? WHERE character_id=?", (new_id, old_id))
+                await db.execute("UPDATE characters SET id=? WHERE id=?", (new_id, old_id))
+            await db.commit()
 
     async def create_character(
         self, creator_id: str, name: str, tagline: str, description: str,
@@ -295,18 +324,29 @@ class CharacterStore:
         visibility: str = "private",
         publication_status: str = "approved",
         nsfw_enabled: bool = False,
+        prompt: str = "",
     ) -> int:
         async with self._connect() as db:
-            cursor = await db.execute(
+            character_id = 0
+            for _ in range(100):
+                candidate = secrets.randbelow(90000) + 10000
+                exists = await db.execute("SELECT id FROM characters WHERE id=?", (candidate,))
+                if not await exists.fetchone():
+                    character_id = candidate
+                    break
+            if not character_id:
+                raise RuntimeError("Could not allocate a unique five-digit character ID")
+            await db.execute(
                 """INSERT INTO characters
-                (creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled)
-                VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                (creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled),
+                (id,creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled,prompt)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (character_id,creator_id,name,tagline,description,personality,scenario,first_message,visibility,publication_status,nsfw_enabled,prompt),
             )
             await db.commit()
-            return int(cursor.lastrowid)
+            return character_id
 
     async def ensure_default_character(self) -> int:
+        await self.ensure_five_digit_ids()
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(
@@ -647,7 +687,7 @@ class CharacterStore:
         return (row[0],row[1]) if row else ("","")
 
     async def update_character_field(self, creator_id: str, character_id: int, field: str, value: str) -> bool:
-        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility", "nsfw", "tags"}
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "visibility", "nsfw", "tags", "prompt"}
         if field not in allowed or (field == "visibility" and value not in {"public", "private"}) or (field == "nsfw" and value.lower() not in {"on", "off", "true", "false", "yes", "no", "1", "0"}):
             return False
         async with self._connect() as db:
@@ -841,7 +881,7 @@ class CharacterStore:
 
     async def request_character_edit(self, creator_id: str, character_id: int, field: str, value: str) -> int:
         import json
-        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "nsfw", "tags"}
+        allowed = {"name", "tagline", "description", "personality", "scenario", "first_message", "nsfw", "tags", "prompt"}
         if field not in allowed:
             raise ValueError("Unsupported edit field")
         async with self._connect() as db:
@@ -860,7 +900,7 @@ class CharacterStore:
                     raise ValueError("An edit request is already waiting for review")
             if not row:
                 raise ValueError("Character is not an approved public character owned by this user")
-            payload = {key: row[key] for key in ("name", "tagline", "description", "personality", "scenario", "first_message", "nsfw_enabled")}
+            payload = {key: row[key] for key in ("name", "tagline", "description", "personality", "scenario", "first_message", "nsfw_enabled", "prompt")}
             if field == "nsfw":
                 payload["nsfw_enabled"] = value.lower() in {"on", "true", "yes", "1"}
             elif field == "tags":
@@ -890,9 +930,9 @@ class CharacterStore:
                 payload = json.loads(row[1])
                 updated = await db.execute(
                     """UPDATE characters SET name=?,tagline=?,description=?,personality=?,
-                    scenario=?,first_message=?,nsfw_enabled=? WHERE id=? AND publication_status='approved' AND visibility='public'""",
+                    scenario=?,first_message=?,nsfw_enabled=?,prompt=? WHERE id=? AND publication_status='approved' AND visibility='public'""",
                     (payload["name"],payload["tagline"],payload["description"],payload["personality"],
-                     payload["scenario"],payload["first_message"],payload["nsfw_enabled"],character_id),
+                     payload["scenario"],payload["first_message"],payload["nsfw_enabled"],payload.get("prompt", ""),character_id),
                 )
                 if updated.rowcount == 0:
                     return False, None

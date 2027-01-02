@@ -440,3 +440,37 @@ async def test_public_character_tag_edits_also_require_admin_approval(tmp_path: 
     changed, _ = await store.review_character_edit(request_id, approved=True)
     assert changed
     assert await store.tags(character_id) == ["featured", "new"]
+
+
+@pytest.mark.asyncio
+async def test_character_id_is_five_digits_and_prompt_round_trips(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        creator_id="creator", name="Prompted", tagline="Test",
+        description="Backstory", personality="Quiet", scenario="A room",
+        first_message="Hello", prompt="Never break character.",
+    )
+    character = await store.get_character(character_id)
+    assert 10000 <= character_id <= 99999
+    assert character is not None
+    assert character.prompt == "Never break character."
+
+
+@pytest.mark.asyncio
+async def test_legacy_character_id_migration(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+    character_id = await store.create_character(
+        creator_id="creator", name="Legacy", tagline="Test",
+        description="Backstory", personality="Quiet", scenario="A room",
+        first_message="Hello",
+    )
+    async with store._connect() as db:
+        await db.execute("UPDATE characters SET id=42 WHERE id=?", (character_id,))
+        await db.commit()
+    await store.ensure_five_digit_ids()
+    async with store._connect() as db:
+        cursor = await db.execute("SELECT id FROM characters WHERE name='Legacy'")
+        new_id = int((await cursor.fetchone())[0])
+    assert 10000 <= new_id <= 99999
