@@ -589,7 +589,7 @@ async def create_runtime():
             count = await store.daily_message_count(uid)
             await callback.answer()
             await callback.message.answer(
-                f"Today's completed AI replies: {count}/{DAILY_MESSAGE_LIMIT}. Commands, buttons, character setup and editing are free.",
+                "Your account has unlimited AI replies." if await store.is_premium(uid) or await is_owner_user(callback.from_user, callback.message.chat.id) else f"Today's completed AI replies: {count}/{DAILY_MESSAGE_LIMIT}. Commands, buttons, character setup and editing are free.",
                 reply_markup=tools_keyboard(),
             )
             return
