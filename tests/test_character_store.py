@@ -473,6 +473,8 @@ async def test_legacy_character_id_migration(tmp_path: Path) -> None:
     await store.add_memory("creator", character_id, "Keep this memory")
     async with store._connect() as db:
         await db.execute("UPDATE characters SET id=42 WHERE id=?", (character_id,))
+        for table in ("character_chats", "active_characters", "character_memories"):
+            await db.execute(f"UPDATE {table} SET character_id=42 WHERE character_id=?", (character_id,))
         await db.commit()
     await store.ensure_five_digit_ids()
     async with store._connect() as db:
