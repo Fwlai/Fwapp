@@ -8,7 +8,7 @@ from aiosplus.types import BotCommand, CallbackQuery, Message
 from aiosplus.utils import InlineKeyboardBuilder
 
 from fwapp.character_engine import build_character_prompt
-from fwapp.character_store import CharacterStore
+from fwapp.character_store import CharacterLimitReached, CharacterStore
 from fwapp.config import load_settings
 from fwapp.providers.openai_compatible import OpenAICompatibleProvider, ProviderError
 
@@ -381,24 +381,37 @@ async def create_runtime():
         if len(draft) != 6 or visibility not in {"public", "private"}:
             await message.answer("I couldn't finish that character. Please try /create again")
             return
+        if await store.character_count(uid) >= 3:
+            await message.answer(
+                "You can create up to three characters. Delete one of your existing characters before creating another.",
+                reply_markup=tools_keyboard(),
+            )
+            return
         consumed_draft = await store.consume_creation_draft(uid, session_token)
         if consumed_draft is None:
             await message.answer("This creation session was cancelled or replaced")
             return
         draft = consumed_draft
         is_public_request = visibility == "public"
-        character_id = await store.create_character(
-            creator_id=uid,
-            name=draft[0],
-            tagline=draft[1],
-            description=draft[2],
-            personality=draft[3],
-            scenario=draft[4],
-            first_message=draft[5],
-            visibility="private",
-            publication_status="pending" if is_public_request else "approved",
-            nsfw_enabled=nsfw_enabled,
-        )
+        try:
+            character_id = await store.create_character(
+                creator_id=uid,
+                name=draft[0],
+                tagline=draft[1],
+                description=draft[2],
+                personality=draft[3],
+                scenario=draft[4],
+                first_message=draft[5],
+                visibility="private",
+                publication_status="pending" if is_public_request else "approved",
+                nsfw_enabled=nsfw_enabled,
+            )
+        except CharacterLimitReached:
+            await message.answer(
+                "You can create up to three characters. Delete one of your existing characters before creating another.",
+                reply_markup=tools_keyboard(),
+            )
+            return
         await store.set_active_character(uid, character_id)
         chat_id = await store.get_chat_id(uid, character_id)
         await store.add_chat_message(chat_id, "assistant", draft[5])
@@ -471,6 +484,12 @@ async def create_runtime():
                     reply_markup=character_keyboard(characters, uid, owner, "discover", 0, has_next),
                 )
         elif action == "create":
+            if await store.character_count(uid) >= 3:
+                await callback.message.answer(
+                    "You can create up to three characters. Delete one of your existing characters before creating another.",
+                    reply_markup=tools_keyboard(),
+                )
+                return
             session_token = uuid4().hex[:12]
             await store.save_creation_draft(uid, [], session_token)
             await callback.message.answer(CREATE_PROMPTS[0])
