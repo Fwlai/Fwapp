@@ -531,3 +531,37 @@ async def test_system_default_character_does_not_count_toward_user_limit(tmp_pat
     assert await store.character_count("creator") == 0
 
 
+
+
+@pytest.mark.asyncio
+async def test_public_proposals_have_daily_limit_and_do_not_count_toward_private_limit(tmp_path: Path) -> None:
+    store = CharacterStore(tmp_path / "fwapp.sqlite3")
+    await store.initialize()
+
+    assert await store.can_create_character("creator", "public")
+    for index in range(3):
+        await store.create_character(
+            "creator", f"Proposal {index}", "Tagline", "Backstory", "Voice",
+            "Scenario", "Hello", "private", publication_status="pending",
+        )
+
+    assert not await store.can_create_character("creator", "public")
+    assert await store.can_create_character("creator", "private")
+
+    for index in range(3):
+        await store.create_character(
+            "creator", f"Private {index}", "Tagline", "Backstory", "Voice",
+            "Scenario", "Hello", "private",
+        )
+
+    assert not await store.can_create_character("creator", "private")
+    with pytest.raises(CharacterLimitReached):
+        await store.create_character(
+            "creator", "Private fourth", "Tagline", "Backstory", "Voice",
+            "Scenario", "Hello", "private",
+        )
+    with pytest.raises(CharacterLimitReached):
+        await store.create_character(
+            "creator", "Proposal fourth", "Tagline", "Backstory", "Voice",
+            "Scenario", "Hello", "private", publication_status="pending",
+        )
