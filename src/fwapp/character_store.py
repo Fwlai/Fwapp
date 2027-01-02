@@ -1031,8 +1031,10 @@ class CharacterStore:
                 await db.execute("DELETE FROM user_premium_access WHERE user_id=?", (str(user_id),))
             await db.commit()
 
-    async def can_create_character(self, user_id: str) -> bool:
+    async def can_create_character(self, user_id: str, visibility: str | None = None) -> bool:
         premium = await self.is_premium(user_id)
+        if premium and visibility != "private":
+            return True
         async with self._connect() as db:
             if premium:
                 cursor = await db.execute("SELECT COUNT(*) FROM characters WHERE creator_id=? AND visibility='private'", (user_id,))
