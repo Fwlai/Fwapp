@@ -383,6 +383,9 @@ class CharacterStore:
                     raise CharacterLimitReached("Private character limit reached.")
 
                 if publication_status == "pending":
+                    await db.execute(
+                        "DELETE FROM daily_public_proposals WHERE proposal_date < CURRENT_DATE - 30"
+                    )
                     proposal_cursor = await db.execute(
                         "SELECT proposal_count FROM daily_public_proposals WHERE user_id=? AND proposal_date=CURRENT_DATE",
                         (creator_id,),
@@ -539,6 +542,8 @@ class CharacterStore:
             await db.execute("DELETE FROM character_likes WHERE character_id=?", (character_id,))
             await db.execute("DELETE FROM character_reports WHERE character_id=?", (character_id,))
             await db.execute("DELETE FROM active_characters WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_edit_requests WHERE character_id=?", (character_id,))
+            await db.execute("DELETE FROM character_edit_sessions WHERE character_id=?", (character_id,))
             cursor = await db.execute("DELETE FROM characters WHERE id=?", (character_id,))
             await db.commit()
             return cursor.rowcount > 0
@@ -554,12 +559,22 @@ class CharacterStore:
         return [self._to_character(row) for row in rows]
 
     async def review_publication(self, character_id: int, approved: bool) -> bool:
-        visibility = "public" if approved else "private"
-        status = "approved" if approved else "rejected"
+        if not approved:
+            async with self._connect() as db:
+                cursor = await db.execute(
+                    "SELECT creator_id FROM characters WHERE id=? AND publication_status='pending'",
+                    (character_id,),
+                )
+                row = await cursor.fetchone()
+            if not row:
+                return False
+            return await self.delete_character(str(row[0]), character_id, is_admin=True)
+
         async with self._connect() as db:
             cursor = await db.execute(
-                "UPDATE characters SET visibility=?, publication_status=? WHERE id=? AND publication_status='pending'",
-                (visibility, status, character_id),
+                "UPDATE characters SET visibility='public', publication_status='approved' "
+                "WHERE id=? AND publication_status='pending'",
+                (character_id,),
             )
             await db.commit()
             return cursor.rowcount > 0
