@@ -298,6 +298,7 @@ class CharacterStore:
 
     async def ensure_five_digit_ids(self) -> None:
         async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
             cursor = await db.execute("SELECT id FROM characters ORDER BY id")
             rows = await cursor.fetchall()
             for row in rows:
@@ -313,9 +314,24 @@ class CharacterStore:
                         break
                 if not new_id:
                     raise RuntimeError("Could not migrate character to a unique five-digit ID")
+
+                character_cursor = await db.execute("SELECT * FROM characters WHERE id=?", (old_id,))
+                character_row = await character_cursor.fetchone()
+                if character_row is None:
+                    continue
+                columns = list(character_row.keys())
+                column_sql = ", ".join(columns)
+                placeholders = ", ".join("?" for _ in columns)
+                values = tuple(character_row[column] for column in columns)
+
+                # Insert the replacement parent first so PostgreSQL foreign keys remain valid.
+                await db.execute(
+                    f"INSERT INTO characters ({column_sql}) VALUES ({placeholders})",
+                    values[:columns.index("id")] + (new_id,) + values[columns.index("id") + 1:],
+                )
                 for table in ("character_chats", "active_characters", "character_memories", "character_tags", "character_edit_requests", "character_edit_sessions"):
                     await db.execute(f"UPDATE {table} SET character_id=? WHERE character_id=?", (new_id, old_id))
-                await db.execute("UPDATE characters SET id=? WHERE id=?", (new_id, old_id))
+                await db.execute("DELETE FROM characters WHERE id=?", (old_id,))
             await db.commit()
 
     async def create_character(
