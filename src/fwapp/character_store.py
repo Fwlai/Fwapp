@@ -584,6 +584,18 @@ class CharacterStore:
             await db.execute("DELETE FROM chat_summaries WHERE chat_id=?", (chat_id,))
             await db.commit()
 
+    async def clear_all_chat_history(self) -> int:
+        async with self._connect() as db:
+            await db.execute("""CREATE TABLE IF NOT EXISTS chat_summaries (
+                chat_id INTEGER PRIMARY KEY, summary TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )""")
+            cursor = await db.execute("DELETE FROM character_messages")
+            removed = cursor.rowcount
+            await db.execute("DELETE FROM chat_summaries")
+            await db.commit()
+        return max(0, int(removed or 0))
+
     async def set_active_character(self, user_id: str, character_id: int) -> None:
         async with self._connect() as db:
             await db.execute(
