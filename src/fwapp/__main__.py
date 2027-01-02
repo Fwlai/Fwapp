@@ -1068,6 +1068,8 @@ async def create_runtime():
 
         owner = await is_owner(message)
         incoming_command = text.partition(" ")[0].split("@", 1)[0].lower()
+        if incoming_command == "/admin":
+            return
         if incoming_command in {"/ar", "/per"} and not owner:
             return
         await cancel_active_action(uid)
